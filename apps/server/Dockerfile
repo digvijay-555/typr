@@ -5,7 +5,7 @@ COPY package*.json tsconfig.base.json ./
 COPY packages/shared/package.json ./packages/shared/package.json
 COPY apps/server/package.json ./apps/server/package.json
 
-RUN npm install --workspace=@neontype/shared --workspace=@neontype/server --include-workspace-root
+RUN npm install --include=dev --workspace=@neontype/shared --workspace=@neontype/server --include-workspace-root
 
 COPY packages/shared ./packages/shared
 COPY apps/server ./apps/server

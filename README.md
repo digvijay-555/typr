@@ -73,8 +73,13 @@ Because Typr's multiplayer race engine (`apps/server`) runs persistent Socket.IO
    - Create a hosted Redis instance (e.g., **Upstash Redis** or **Redis Cloud**) → copy the connection string (`REDIS_URL`).
 
 2. **Deploy the Backend (`apps/server`) on Render / Railway / Docker**
-   - Connect the repository on Render (uses [`render.yaml`](./render.yaml) automatically) or deploy [`apps/server/Dockerfile`](./apps/server/Dockerfile).
+   - Connect the repository on Render (uses [`render.yaml`](./render.yaml) automatically). If configuring a manual Node Web Service on Render, set:
+     - **Build Command:** `npm install --include=dev && npm run build:shared && npm run build -w @neontype/server`
+     - **Start Command:** `node apps/server/dist/index.js`
+     - **Health Check Path:** `/api/health`
+   - Or deploy [`apps/server/Dockerfile`](./apps/server/Dockerfile).
    - Set environment variables:
+     - `NODE_VERSION=20.18.1`
      - `NODE_ENV=production`
      - `MONGODB_URI=<your MongoDB Atlas URI>`
      - `REDIS_URL=<your Redis URL>`

@@ -3,10 +3,12 @@ services:
     name: typr-server
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build:shared && npm run build -w @neontype/server
+    buildCommand: npm install --include=dev && npm run build:shared && npm run build -w @neontype/server
     startCommand: node apps/server/dist/index.js
     healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: 20.18.1
       - key: NODE_ENV
         value: production
       - key: MONGODB_URI
