@@ -244,10 +244,10 @@ export function RaceView({
                 Create New Room
               </Link>
               <Link
-                href="/"
+                href="/compete"
                 className="rounded-sm border border-border bg-surface-raised px-4 py-2 text-sm font-medium text-text-secondary hover:border-neon-cyan/50 hover:text-text-primary"
               >
-                Back to Home
+                Back to Compete
               </Link>
             </div>
           </div>

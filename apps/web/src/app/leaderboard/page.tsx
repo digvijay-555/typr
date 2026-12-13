@@ -64,7 +64,7 @@ function LeaderboardContent() {
         </div>
 
         <Link
-          href="/practice"
+          href="/"
           className="inline-flex items-center gap-2 rounded-sm border border-neon-cyan/70 bg-neon-cyan/15 px-4 py-2 text-sm font-semibold text-neon-cyan hover:bg-neon-cyan/25"
         >
           <Zap className="h-4 w-4" aria-hidden="true" />
@@ -130,7 +130,7 @@ function LeaderboardContent() {
           ) : (
             <p className="mt-2 text-sm text-text-secondary">
               No ranked Single Player run yet for this filter. Complete a run in{" "}
-              <Link href="/practice" className="text-neon-cyan hover:underline">
+              <Link href="/" className="text-neon-cyan hover:underline">
                 Single Player
               </Link>{" "}
               to enter the Global Leaderboard.

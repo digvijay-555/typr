@@ -486,11 +486,11 @@ function RoomWorkspace() {
     if (!snapshot) return;
     if (socketRef.current?.connected) {
       socketRef.current.emit("room:leave", { roomId: snapshot.roomId }, () => {
-        router.push("/");
+        router.push("/compete");
       });
     } else {
       await apiFetch(`/api/rooms/${encodeURIComponent(roomCode)}/leave`, { method: "POST" });
-      router.push("/");
+      router.push("/compete");
     }
   };
 
@@ -519,10 +519,10 @@ function RoomWorkspace() {
         </div>
         <p className="text-sm text-text-secondary">{fatalError}</p>
         <Link
-          href="/"
+          href="/compete"
           className="inline-block rounded-sm border border-neon-cyan/60 bg-neon-cyan/10 px-4 py-2 text-sm font-medium text-neon-cyan hover:bg-neon-cyan/20"
         >
-          Return to dashboard
+          Back to Compete
         </Link>
       </div>
     );
@@ -537,10 +537,10 @@ function RoomWorkspace() {
           closed.
         </p>
         <Link
-          href="/"
+          href="/compete"
           className="inline-block rounded-sm border border-neon-cyan/60 bg-neon-cyan/10 px-4 py-2 text-sm font-medium text-neon-cyan hover:bg-neon-cyan/20"
         >
-          Back to dashboard
+          Back to Compete
         </Link>
       </div>
     );

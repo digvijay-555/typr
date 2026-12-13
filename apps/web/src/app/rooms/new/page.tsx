@@ -83,11 +83,11 @@ function CreateRoomContent() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <Link
-        href="/"
+        href="/compete"
         className="inline-flex items-center gap-1.5 font-mono text-xs text-text-secondary hover:text-neon-cyan"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Back to dashboard</span>
+        <span>Back to Compete</span>
       </Link>
 
       <section className="rounded-md border border-border bg-surface p-8">

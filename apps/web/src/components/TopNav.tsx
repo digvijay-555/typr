@@ -7,8 +7,8 @@ import { useState } from "react";
 import { useAuth } from "./AuthProvider";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Home / Play" },
-  { href: "/practice", label: "Single Player" },
+  { href: "/", label: "Single Player" },
+  { href: "/compete", label: "Compete" },
   { href: "/history", label: "History" },
   { href: "/leaderboard", label: "Leaderboard" },
 ];
@@ -43,7 +43,11 @@ export function TopNav() {
           <nav aria-label="Main navigation" className="flex items-center gap-1">
             {NAV_ITEMS.map((item) => {
               const active =
-                item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+                item.href === "/"
+                  ? pathname === "/" || pathname.startsWith("/practice")
+                  : item.href === "/compete"
+                    ? pathname.startsWith("/compete") || pathname.startsWith("/rooms")
+                    : pathname.startsWith(item.href);
               return (
                 <Link
                   key={item.href}

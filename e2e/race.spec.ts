@@ -55,7 +55,9 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       const bgColor = await hostPage.evaluate(() => getComputedStyle(document.body).backgroundColor);
       expect(bgColor).toBe("rgb(5, 5, 5)");
 
-      // Host creates EASY room
+      // Host navigates to Compete mode and creates an EASY room
+      await hostPage.click('a[href="/compete"]');
+      await hostPage.waitForURL("**/compete");
       await hostPage.click('a[href="/rooms/new"]');
       await hostPage.waitForURL("**/rooms/new");
       await hostPage.click('button:has-text("EASY")');
@@ -258,8 +260,8 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
 
     try {
       const user = await registerInBrowser(page, "solo");
-      await page.click('a[href="/practice"]');
-      await page.waitForURL("**/practice");
+      // Home screen (/) renders Single Player mode directly
+      await expect(page).toHaveURL("http://localhost:3000/");
 
       await page.click('button:has-text("EASY")');
       const input = page.locator("#practice-typing-input");
@@ -291,11 +293,11 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(page.getByTestId("toggle-capitals")).toHaveAttribute("aria-pressed", "false");
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
 
-      // Switch to another navigation tab and back -> settings still persist
+      // Switch to another navigation tab and back to Home (Single Player) -> settings still persist
       await page.click('a[href="/leaderboard"]');
       await page.waitForURL("**/leaderboard");
-      await page.click('a[href="/practice"]');
-      await page.waitForURL("**/practice");
+      await page.locator("nav a[href='/']").click();
+      await page.waitForURL("http://localhost:3000/");
       await expect(input).toBeEnabled();
       await expect(page.getByTestId("toggle-numbers")).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("toggle-punctuation")).toHaveAttribute("aria-pressed", "false");
