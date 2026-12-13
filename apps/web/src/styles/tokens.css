@@ -1,0 +1,24 @@
+:root {
+  color-scheme: dark;
+
+  --bg: #050505;
+  --surface: #0b0b0f;
+  --surface-raised: #111116;
+  --border: #24242d;
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+
+  --neon-cyan: #00e5ff;
+  --neon-purple: #a855f7;
+  --neon-pink: #ff3cac;
+  --neon-green: #b6ff00;
+  --neon-yellow: #ffe66d;
+  --danger: #ff4d6d;
+  --success: #b6ff00;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+}

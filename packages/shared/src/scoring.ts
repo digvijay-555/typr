@@ -1,0 +1,289 @@
+import type { RaceResultEntry, ResultStatus } from "./types";
+
+export interface WordRange {
+  start: number;
+  end: number;
+}
+
+export interface TypingBufferEvaluation {
+  acceptedText: string;
+  correctPrefixLength: number;
+  correctWordCharacters: number;
+  currentCorrectCount: number;
+  currentIncorrectCount: number;
+  wrongWordRanges: WordRange[];
+  progressPercent: number;
+  completed: boolean;
+}
+
+export interface KeystrokeDeltaResult {
+  addedCorrect: number;
+  addedIncorrect: number;
+  addedAttempted: number;
+}
+
+export interface ComputedRaceMetrics {
+  correctCharacters: number;
+  incorrectCharacters: number;
+  attemptedCharacters: number;
+  progressPercent: number;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+}
+
+export interface RankablePlayer {
+  userId: string;
+  displayName: string;
+  color: string;
+  finishedAt: number | null;
+  startedAt: number;
+  lastUpdatedAt: number;
+  disconnectedForfeit: boolean;
+  progressPercent: number;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+  correctCharacters: number;
+  incorrectCharacters: number;
+  attemptedCharacters: number;
+}
+
+function extractWordRanges(promptText: string): WordRange[] {
+  const ranges: WordRange[] = [];
+  let i = 0;
+  while (i < promptText.length) {
+    while (i < promptText.length && promptText[i] === " ") {
+      i += 1;
+    }
+    if (i >= promptText.length) break;
+    const start = i;
+    while (i < promptText.length && promptText[i] !== " ") {
+      i += 1;
+    }
+    ranges.push({ start, end: i });
+  }
+  return ranges;
+}
+
+/**
+ * Evaluates a player's current typed text buffer against the immutable race prompt.
+ * Users may continue past mistakes and finish upon reaching the prompt length;
+ * any mistyped word is marked wrong and excluded from correctWordCharacters / Net WPM.
+ */
+export function evaluateTypingBuffer(promptText: string, input: string): TypingBufferEvaluation {
+  const clamped = input.slice(0, promptText.length);
+  let correctPrefixLength = 0;
+  let prefixBroken = false;
+  let currentCorrectCount = 0;
+  let currentIncorrectCount = 0;
+
+  for (let i = 0; i < clamped.length; i++) {
+    const ch = clamped[i];
+    if (i < promptText.length && ch === promptText[i]) {
+      currentCorrectCount += 1;
+      if (!prefixBroken) {
+        correctPrefixLength += 1;
+      }
+    } else {
+      prefixBroken = true;
+      currentIncorrectCount += 1;
+    }
+  }
+
+  let correctWordCharacters = 0;
+  const wrongWordRanges: WordRange[] = [];
+  for (const word of extractWordRanges(promptText)) {
+    if (clamped.length <= word.start) {
+      break;
+    }
+    const typedEndInWord = Math.min(clamped.length, word.end);
+    let hasWordCharError = false;
+    for (let k = word.start; k < typedEndInWord; k++) {
+      if (clamped[k] !== promptText[k]) {
+        hasWordCharError = true;
+        break;
+      }
+    }
+
+    const hasTrailingSpace = word.end < promptText.length;
+    const reachedSpaceAfterWord = hasTrailingSpace && clamped.length > word.end;
+    const trailingSpaceError = reachedSpaceAfterWord && clamped[word.end] !== promptText[word.end];
+
+    if (hasWordCharError || trailingSpaceError) {
+      wrongWordRanges.push(word);
+    } else {
+      correctWordCharacters += typedEndInWord - word.start;
+      if (reachedSpaceAfterWord) {
+        correctWordCharacters += 1;
+      }
+    }
+  }
+
+  const promptLen = Math.max(1, promptText.length);
+  const completed = promptText.length > 0 && clamped.length >= promptText.length;
+  const progressPercent = completed
+    ? 100
+    : Number(((correctWordCharacters / promptLen) * 100).toFixed(2));
+
+  return {
+    acceptedText: clamped,
+    correctPrefixLength,
+    correctWordCharacters,
+    currentCorrectCount,
+    currentIncorrectCount,
+    wrongWordRanges,
+    progressPercent,
+    completed,
+  };
+}
+
+/**
+ * Computes newly attempted keystrokes from previous accepted text to next input
+ * so accuracy reflects mistakes made during the race even after backspacing.
+ */
+export function computeKeystrokeDelta(
+  promptText: string,
+  prevText: string,
+  nextText: string,
+): KeystrokeDeltaResult {
+  // Pure backspace/deletion: no new attempted keystrokes
+  if (prevText.startsWith(nextText)) {
+    return { addedCorrect: 0, addedIncorrect: 0, addedAttempted: 0 };
+  }
+
+  let commonPrefix = 0;
+  const maxCommon = Math.min(prevText.length, nextText.length);
+  while (commonPrefix < maxCommon && prevText[commonPrefix] === nextText[commonPrefix]) {
+    commonPrefix += 1;
+  }
+
+  let addedCorrect = 0;
+  let addedIncorrect = 0;
+  for (let i = commonPrefix; i < nextText.length; i++) {
+    if (i < promptText.length && nextText[i] === promptText[i]) {
+      addedCorrect += 1;
+    } else {
+      addedIncorrect += 1;
+    }
+  }
+
+  return {
+    addedCorrect,
+    addedIncorrect,
+    addedAttempted: addedCorrect + addedIncorrect,
+  };
+}
+
+/**
+ * Calculates live/final Net WPM, Gross WPM, and Accuracy using word-verified scoring:
+ * - grossWPM = (totalCharsTyped / 5) / elapsedMinutes
+ * - netWPM = (correctWordCharacters / 5) / elapsedMinutes (mistyped words contribute 0)
+ * - accuracy = totalCorrectKeystrokes / max(1, totalAttemptedKeystrokes) * 100
+ */
+export function calculateRaceMetrics(params: {
+  promptText: string;
+  evaluation: TypingBufferEvaluation;
+  totalCorrectKeystrokes: number;
+  totalIncorrectKeystrokes: number;
+  totalAttemptedKeystrokes: number;
+  elapsedMs: number;
+  isFinal?: boolean;
+}): ComputedRaceMetrics {
+  const {
+    promptText,
+    evaluation,
+    totalCorrectKeystrokes,
+    totalIncorrectKeystrokes,
+    totalAttemptedKeystrokes,
+    elapsedMs,
+    isFinal = false,
+  } = params;
+
+  // Floor elapsed time to 1s during live typing to prevent first-keystroke spikes,
+  // and 250ms at final completion so instant finishes stay bounded.
+  const minElapsedMs = isFinal ? 250 : 1000;
+  const elapsedMinutes = Math.max(elapsedMs, minElapsedMs) / 60_000;
+
+  const bufferLength = Math.min(evaluation.acceptedText.length, promptText.length);
+  const grossWpmRaw = bufferLength / 5 / elapsedMinutes;
+  const netWpmRaw = evaluation.correctWordCharacters / 5 / elapsedMinutes;
+
+  const accuracyRaw =
+    totalAttemptedKeystrokes > 0
+      ? (totalCorrectKeystrokes / totalAttemptedKeystrokes) * 100
+      : 100;
+
+  return {
+    correctCharacters: evaluation.correctWordCharacters,
+    incorrectCharacters: totalIncorrectKeystrokes,
+    attemptedCharacters: totalAttemptedKeystrokes,
+    progressPercent: evaluation.progressPercent,
+    netWpm: Number(netWpmRaw.toFixed(2)),
+    grossWpm: Number(grossWpmRaw.toFixed(2)),
+    accuracy: Number(Math.min(100, Math.max(0, accuracyRaw)).toFixed(2)),
+  };
+}
+
+/**
+ * Deterministic race ranking per SPEC:
+ * 1. Completed players rank above incomplete/disconnected players.
+ * 2. Completed players rank by earliest server-recorded finish time.
+ * 3. Incomplete players rank by verified correct progress, then accuracy, then server timestamp.
+ */
+export function rankRacePlayers(players: RankablePlayer[]): RaceResultEntry[] {
+  const sorted = [...players].sort((a, b) => {
+    const aFinished = a.finishedAt !== null;
+    const bFinished = b.finishedAt !== null;
+
+    if (aFinished && !bFinished) return -1;
+    if (!aFinished && bFinished) return 1;
+
+    if (aFinished && bFinished) {
+      const aValid = a.correctCharacters > 0 || a.netWpm > 0;
+      const bValid = b.correctCharacters > 0 || b.netWpm > 0;
+      if (aValid && !bValid) return -1;
+      if (!aValid && bValid) return 1;
+      const timeDiff = (a.finishedAt ?? 0) - (b.finishedAt ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+      if (b.accuracy !== a.accuracy) return b.accuracy - a.accuracy;
+      if (b.netWpm !== a.netWpm) return b.netWpm - a.netWpm;
+      return a.userId.localeCompare(b.userId);
+    }
+
+    if (b.progressPercent !== a.progressPercent) {
+      return b.progressPercent - a.progressPercent;
+    }
+    if (b.accuracy !== a.accuracy) {
+      return b.accuracy - a.accuracy;
+    }
+    if (a.lastUpdatedAt !== b.lastUpdatedAt) {
+      return a.lastUpdatedAt - b.lastUpdatedAt;
+    }
+    return a.userId.localeCompare(b.userId);
+  });
+
+  return sorted.map((p, idx) => {
+    let resultStatus: ResultStatus = "INCOMPLETE";
+    if (p.finishedAt !== null) {
+      resultStatus = "FINISHED";
+    } else if (p.disconnectedForfeit) {
+      resultStatus = "DISCONNECTED";
+    }
+
+    return {
+      userId: p.userId,
+      displayName: p.displayName,
+      color: p.color,
+      rank: idx + 1,
+      netWpm: p.netWpm,
+      grossWpm: p.grossWpm,
+      accuracy: p.accuracy,
+      correctCharacters: p.correctCharacters,
+      incorrectCharacters: p.incorrectCharacters,
+      attemptedCharacters: p.attemptedCharacters,
+      completionTimeMs: p.finishedAt !== null ? Math.max(0, p.finishedAt - p.startedAt) : null,
+      resultStatus,
+    };
+  });
+}

@@ -1,0 +1,36 @@
+{
+  "name": "neontype",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NeonType — Authoritative multiplayer typing race platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @neontype/shared",
+    "dev": "npm run build:shared && concurrently -n shared,server,web -c magenta,cyan,green \"npm run dev -w @neontype/shared\" \"npm run dev -w @neontype/server\" \"npm run dev -w @neontype/web\"",
+    "build": "npm run build:shared && npm run build -w @neontype/server && npm run build -w @neontype/web",
+    "lint": "npm run lint -w @neontype/shared && npm run lint -w @neontype/server && npm run lint -w @neontype/web",
+    "typecheck": "npm run build:shared && npm run typecheck -w @neontype/shared && npm run typecheck -w @neontype/server && npm run typecheck -w @neontype/web",
+    "format": "prettier --write \"apps/**/*.{ts,tsx,css,json}\" \"packages/**/*.{ts,json}\" \"e2e/**/*.ts\" package.json tsconfig.base.json playwright.config.ts .eslintrc.cjs .prettierrc README.md",
+    "format:check": "prettier --check \"apps/**/*.{ts,tsx,css,json}\" \"packages/**/*.{ts,json}\" \"e2e/**/*.ts\" package.json tsconfig.base.json playwright.config.ts .eslintrc.cjs .prettierrc README.md",
+    "db:migrate": "npm run db:migrate -w @neontype/server",
+    "db:seed": "npm run db:seed -w @neontype/server",
+    "test": "npm run build:shared && npm run test -w @neontype/shared && npm run test -w @neontype/server",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
+    "concurrently": "^9.1.0",
+    "eslint": "^8.57.1",
+    "prettier": "^3.3.3",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=18.18.0",
+    "npm": ">=9.0.0"
+  }
+}

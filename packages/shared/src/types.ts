@@ -1,0 +1,276 @@
+export type Difficulty = "EASY" | "MEDIUM" | "HARD";
+
+export interface TextOptions {
+  punctuation: boolean;
+  capitals: boolean;
+  numbers: boolean;
+}
+
+export type RoomStatus = "WAITING" | "COUNTDOWN" | "RUNNING" | "COMPLETED" | "CLOSED";
+
+export type RoomVisibility = "PRIVATE";
+
+export type MemberRole = "PLAYER" | "SPECTATOR";
+
+export type MemberStatus = "CONNECTED" | "DISCONNECTED" | "LEFT";
+
+export type PlayerRaceStatus = "typing" | "finished" | "disconnected";
+
+export type ResultStatus = "FINISHED" | "INCOMPLETE" | "DISCONNECTED";
+
+export type ConnectionState = "connected" | "reconnecting" | "disconnected";
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  createdAt: string;
+}
+
+export interface AuthUser extends PublicUser {
+  email: string;
+}
+
+export interface AuthSessionResponse {
+  user: AuthUser;
+  csrfToken: string;
+}
+
+export interface RoomMemberView {
+  userId: string;
+  username: string;
+  role: MemberRole;
+  status: MemberStatus;
+  ready: boolean;
+  color: string;
+  isHost: boolean;
+  joinedAt: string;
+}
+
+export interface RacePlayerState {
+  userId: string;
+  displayName: string;
+  color: string;
+  status: PlayerRaceStatus;
+  acceptedCharacters: number;
+  correctCharacters: number;
+  incorrectCharacters: number;
+  attemptedCharacters: number;
+  progressPercent: number;
+  wpm: number;
+  grossWpm: number;
+  accuracy: number;
+  finishedAt: number | null;
+}
+
+export interface RaceResultEntry {
+  userId: string;
+  displayName: string;
+  color: string;
+  rank: number;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+  correctCharacters: number;
+  incorrectCharacters: number;
+  attemptedCharacters: number;
+  completionTimeMs: number | null;
+  resultStatus: ResultStatus;
+}
+
+export interface RoomSnapshot {
+  roomId: string;
+  roomCode: string;
+  name: string;
+  hostUserId: string;
+  difficulty: Difficulty;
+  textOptions: TextOptions;
+  visibility: RoomVisibility;
+  status: RoomStatus;
+  maxPlayers: number;
+  spectatorsEnabled: boolean;
+  pasteDisabled: boolean;
+  version?: number;
+  serverTimestamp: number;
+  members: RoomMemberView[];
+  activeRace: {
+    raceId: string;
+    sequence: number;
+    promptText: string;
+    promptCharacterCount: number;
+    difficulty: Difficulty;
+    countdownStartedAt: number | null;
+    countdownEndsAt: number | null;
+    startedAt: number | null;
+    endsAt: number | null;
+    endedAt: number | null;
+    players: RacePlayerState[];
+    yourAcceptedText?: string;
+    yourLastClientSequence?: number;
+  } | null;
+  lastCompletedRace: RaceCompletedPayload | null;
+}
+
+export interface RaceProgressPayload {
+  roomId: string;
+  raceId: string;
+  sequence: number;
+  serverTimestamp: number;
+  players: RacePlayerState[];
+}
+
+export interface RaceCountdownPayload {
+  roomId: string;
+  raceId: string;
+  sequence: number;
+  difficulty: Difficulty;
+  countdownStartedAt: number;
+  countdownEndsAt: number;
+  serverTimestamp: number;
+}
+
+export interface RaceStartedPayload {
+  roomId: string;
+  raceId: string;
+  sequence: number;
+  difficulty: Difficulty;
+  promptText: string;
+  promptCharacterCount: number;
+  startedAt: number;
+  endsAt: number;
+  serverTimestamp: number;
+}
+
+export interface RacePlayerFinishedPayload {
+  roomId: string;
+  raceId: string;
+  sequence: number;
+  userId: string;
+  finishedAt: number;
+  rank: number;
+  netWpm: number;
+  accuracy: number;
+}
+
+export interface RaceCompletedPayload {
+  roomId: string;
+  roomCode: string;
+  raceId: string;
+  sequence: number;
+  difficulty: Difficulty;
+  textOptions?: TextOptions;
+  startedAt: number;
+  endedAt: number;
+  results: RaceResultEntry[];
+}
+
+export interface RaceInputAck {
+  ok: boolean;
+  raceId: string;
+  eventId: string;
+  clientSequence: number;
+  acceptedCharacters: number;
+  correctCharacters: number;
+  incorrectCharacters: number;
+  attemptedCharacters: number;
+  progressPercent: number;
+  wpm: number;
+  grossWpm: number;
+  accuracy: number;
+  finished: boolean;
+  error?: string;
+}
+
+export interface LifetimeStats {
+  totalRaces: number;
+  wins: number;
+  bestWpm: number;
+  averageWpm: number;
+  averageAccuracy: number;
+  bestTimeByDifficulty: Record<Difficulty, number | null>;
+}
+
+export interface RaceHistoryEntry {
+  raceId: string;
+  roomCode: string;
+  difficulty: Difficulty;
+  rank: number;
+  totalPlayers: number;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+  correctCharacters: number;
+  incorrectCharacters: number;
+  completionTimeMs: number | null;
+  resultStatus: ResultStatus;
+  createdAt: string;
+}
+
+export interface SoloRunResult {
+  runId: string;
+  userId: string;
+  displayName: string;
+  difficulty: Difficulty;
+  textOptions?: TextOptions;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+  correctCharacters: number;
+  incorrectCharacters: number;
+  attemptedCharacters: number;
+  completionTimeMs: number;
+  isNewPersonalBest: boolean;
+  globalRank: number | null;
+  createdAt: string;
+}
+
+export interface PracticeStartResponse {
+  runId: string;
+  difficulty: Difficulty;
+  textOptions: TextOptions;
+  promptText: string;
+  promptCharacterCount: number;
+  issuedAt: number;
+}
+
+export interface PracticeInputAck {
+  ok: boolean;
+  runId: string;
+  eventId: string;
+  clientSequence: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  serverTimestamp: number;
+  acceptedCharacters: number;
+  correctCharacters: number;
+  incorrectCharacters: number;
+  attemptedCharacters: number;
+  progressPercent: number;
+  wpm: number;
+  grossWpm: number;
+  accuracy: number;
+  finished: boolean;
+  result?: SoloRunResult;
+  error?: string;
+}
+
+export type LeaderboardDifficultyFilter = Difficulty | "ALL";
+
+export interface GlobalLeaderboardEntry {
+  rank: number;
+  userId: string;
+  displayName: string;
+  difficulty: Difficulty;
+  textOptions?: TextOptions;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+  completionTimeMs: number;
+  achievedAt: string;
+}
+
+export interface GlobalLeaderboardResponse {
+  difficulty: LeaderboardDifficultyFilter;
+  entries: GlobalLeaderboardEntry[];
+  yourEntry: GlobalLeaderboardEntry | null;
+  updatedAt: string;
+}
