@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import type { AppEnv } from "../config/env";
+import { isOriginAllowed, type AppEnv } from "../config/env";
 import type { AuthService, SessionRecord } from "../auth/service";
 import { safeEqual } from "../auth/tokens";
 
@@ -53,7 +53,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 export function requireAllowedOrigin(env: AppEnv) {
   return (req: Request, res: Response, next: NextFunction) => {
     const origin = req.get("origin");
-    if (origin && origin !== env.WEB_URL) {
+    if (origin && !isOriginAllowed(origin, env)) {
       res.status(403).json({
         error: {
           code: "FORBIDDEN_ORIGIN",

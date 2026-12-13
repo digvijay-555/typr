@@ -46,7 +46,7 @@ describe("text modifier options (punctuation, capitals, numbers)", () => {
         const formatted = formatPromptText(base, opts, "seed-1");
         expect(formatted.length).toBeGreaterThan(20);
         expect(formatted).toMatch(/^[\x20-\x7E]+$/);
-        expect(formatted).not.toMatch(/  /);
+        expect(formatted).not.toMatch(/ {2}/);
 
         if (opts.punctuation) {
           expect(formatted).toMatch(/[^A-Za-z0-9 ]/);

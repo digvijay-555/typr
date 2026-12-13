@@ -58,8 +58,34 @@ Desktop-first competitive multiplayer typing platform built to the specification
 
 ## Authentication & Persistence Notes
 
-- Browser sessions use server-stored opaque tokens in `HttpOnly`, `SameSite=Lax` cookies (`neontype_session`), hashed at rest with HMAC-SHA256 (`SESSION_SECRET`) in MongoDB with TTL cleanup.
-- State-changing authenticated HTTP endpoints require both same-origin validation and the session `X-CSRF-Token` header.
+- Browser sessions use server-stored opaque tokens in `HttpOnly` cookies (`neontype_session`, switching cleanly to `SameSite=None; Secure` when `WEB_URL` and `API_URL` are distinct HTTPS origins), hashed at rest with HMAC-SHA256 (`SESSION_SECRET`) in MongoDB with TTL cleanup.
+- State-changing authenticated HTTP endpoints require both origin validation (`WEB_URL` + optional `CORS_ORIGINS`) and the session `X-CSRF-Token` header.
 - Passwords are hashed with Argon2id (`@node-rs/argon2`).
 - Room capacity (max 10 players) is enforced atomically on the MongoDB `rooms` document via `findOneAndUpdate` guards so concurrent joins never exceed 10 active players.
 - Redis powers `@socket.io/redis-adapter` cross-instance pub/sub, distributed HTTP rate limiting, live presence counters, and ephemeral race/checkpoint snapshots.
+
+## Deploying to Vercel (Frontend) + Render / Railway (WebSocket Server)
+
+Because Typr's multiplayer race engine (`apps/server`) runs persistent Socket.IO connections, server-authoritative countdown timers, and 8 Hz progress broadcasts, **Vercel** hosts the Next.js frontend (`apps/web`) while **Render** (via [`render.yaml`](./render.yaml)), **Railway**, or any Docker host (via [`apps/server/Dockerfile`](./apps/server/Dockerfile)) runs `apps/server`:
+
+1. **Provision MongoDB & Redis**
+   - Create a free **MongoDB Atlas** cluster → copy the connection string (`MONGODB_URI`).
+   - Create a hosted Redis instance (e.g., **Upstash Redis** or **Redis Cloud**) → copy the connection string (`REDIS_URL`).
+
+2. **Deploy the Backend (`apps/server`) on Render / Railway / Docker**
+   - Connect the repository on Render (uses [`render.yaml`](./render.yaml) automatically) or deploy [`apps/server/Dockerfile`](./apps/server/Dockerfile).
+   - Set environment variables:
+     - `NODE_ENV=production`
+     - `MONGODB_URI=<your MongoDB Atlas URI>`
+     - `REDIS_URL=<your Redis URL>`
+     - `SESSION_SECRET=<random 32+ char secret>`
+     - `WEB_URL=https://<your-vercel-domain>.vercel.app` (no trailing slash needed)
+     - `API_URL=https://<your-backend-domain>.onrender.com`
+   - Wait until `/api/health` returns `200 OK` (indexes and curated prompts seed automatically on startup).
+
+3. **Deploy the Frontend (`apps/web`) on Vercel**
+   - Import the repository in **Vercel** and set **Root Directory** to `apps/web` ([`apps/web/vercel.json`](./apps/web/vercel.json) handles workspace install + building `@neontype/shared` + `@neontype/web`).
+   - Set Vercel **Environment Variables** (for Production & Preview):
+     - `NEXT_PUBLIC_API_URL=https://<your-backend-domain>`
+     - `NEXT_PUBLIC_WS_URL=https://<your-backend-domain>`
+   - Deploy! (If you add preview deployments, add their origin or custom domain to `CORS_ORIGINS` on the backend and update `WEB_URL` to match your final custom/Vercel production URL.)

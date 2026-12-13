@@ -25,7 +25,7 @@ describe("curated prompts keyboard compatibility", () => {
         const out = formatPromptText(prompt.text, opts, prompt.difficulty);
         expect(out).toMatch(/^[\x20-\x7E]+$/);
         expect(out.trim()).toBe(out);
-        expect(out).not.toMatch(/  /);
+        expect(out).not.toMatch(/ {2}/);
 
         if (!opts.punctuation) {
           expect(out).toMatch(/^[A-Za-z0-9 ]+$/);

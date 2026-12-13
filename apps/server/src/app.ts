@@ -10,7 +10,7 @@ import { Server as SocketIOServer } from "socket.io";
 import type { ClientToServerEvents, ServerToClientEvents } from "@neontype/shared";
 import { createAuthRouter, type AuthRouterOptions } from "./auth/routes";
 import { AuthService } from "./auth/service";
-import type { AppEnv } from "./config/env";
+import { getAllowedOrigins, isOriginAllowed, type AppEnv } from "./config/env";
 import { checkMongoHealth } from "./db/mongo";
 import { checkRedisHealth } from "./db/redis";
 import { logger } from "./lib/logger";
@@ -42,7 +42,9 @@ export function createHttpApp(ctx: AppContext) {
   app.use(helmet());
   app.use(
     cors({
-      origin: ctx.env.WEB_URL,
+      origin: (origin, callback) => {
+        callback(null, !origin || isOriginAllowed(origin, ctx.env));
+      },
       credentials: true,
     }),
   );
@@ -170,12 +172,12 @@ export function createRealtimeServer(ctx: AppContext) {
     SocketData
   >(httpServer, {
     cors: {
-      origin: ctx.env.WEB_URL,
+      origin: getAllowedOrigins(ctx.env),
       credentials: true,
     },
     allowRequest: (req, callback) => {
       const origin = req.headers.origin;
-      if (origin && origin !== ctx.env.WEB_URL) {
+      if (origin && !isOriginAllowed(origin, ctx.env)) {
         callback("Origin not allowed", false);
         return;
       }
@@ -185,7 +187,7 @@ export function createRealtimeServer(ctx: AppContext) {
 
   let redisSubClient: Redis | null = null;
   if (ctx.redis) {
-    redisSubClient = ctx.redis.duplicate();
+    redisSubClient = ctx.redis.duplicate({ maxRetriesPerRequest: null });
     redisSubClient.on("error", (err) => {
       logger.warn({ err: err.message }, "Redis adapter subscriber error");
     });

@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: typr-server
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build:shared && npm run build -w @neontype/server
+    startCommand: node apps/server/dist/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: WEB_URL
+        sync: false
+      - key: API_URL
+        sync: false
+      - key: CORS_ORIGINS
+        value: ""
+      - key: COOKIE_SAME_SITE
+        value: auto
+      - key: SESSION_SECRET
+        generateValue: true

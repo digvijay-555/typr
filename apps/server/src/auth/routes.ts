@@ -9,7 +9,7 @@ import {
   type RaceHistoryEntry,
 } from "@neontype/shared";
 import type { ZodSchema } from "zod";
-import type { AppEnv } from "../config/env";
+import { getSessionCookieOptions, type AppEnv } from "../config/env";
 import {
   requireAllowedOrigin,
   requireAuth,
@@ -44,21 +44,13 @@ function parseBody<T>(schema: ZodSchema<T>, body: unknown, res: Response): T | n
 
 function setSessionCookie(res: Response, token: string, expiresAt: Date, env: AppEnv): void {
   res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
+    ...getSessionCookieOptions(env),
     expires: expiresAt,
   });
 }
 
 function clearSessionCookie(res: Response, env: AppEnv): void {
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
-  });
+  res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(env));
 }
 
 export interface AuthRouterOptions {
