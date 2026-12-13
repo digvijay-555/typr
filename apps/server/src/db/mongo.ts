@@ -164,7 +164,7 @@ export async function connectMongo(uri: string): Promise<{ client: MongoClient; 
   }
   const client = new MongoClient(uri, {
     maxPoolSize: 20,
-    serverSelectionTimeoutMS: 5_000,
+    serverSelectionTimeoutMS: 15_000,
   });
   await client.connect();
   const db = client.db();
@@ -176,7 +176,7 @@ export async function connectMongo(uri: string): Promise<{ client: MongoClient; 
 export async function createMongoConnection(uri: string): Promise<{ client: MongoClient; db: Db }> {
   const client = new MongoClient(uri, {
     maxPoolSize: 20,
-    serverSelectionTimeoutMS: 5_000,
+    serverSelectionTimeoutMS: 15_000,
   });
   await client.connect();
   return { client, db: client.db() };
