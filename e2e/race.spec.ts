@@ -302,11 +302,15 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(page.getByTestId("toggle-capitals")).toHaveAttribute("aria-pressed", "false");
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
 
-      // Click Reload Text button on screen -> reloads a new passage with the same settings
+      // Press Tab + Enter right from typing input to reload text cleanly and return focus
       const textBeforeReload = await readSoloPassage();
-      await page.getByTestId("reload-text-button").click();
+      await input.focus();
+      await page.keyboard.press("Tab");
+      await expect(page.getByTestId("reload-text-button")).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect.poll(readSoloPassage).not.toBe(textBeforeReload);
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
+      await expect(input).toBeFocused();
 
       const promptText = await readSoloPassage();
       expect(promptText.length).toBeGreaterThan(20);
