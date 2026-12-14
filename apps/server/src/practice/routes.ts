@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { leaderboardDifficultySchema } from "@neontype/shared";
+import { leaderboardDifficultySchema, leaderboardModeSchema } from "@neontype/shared";
 import { requireAuth } from "../middleware/auth";
 import type { PracticeService } from "./service";
 
@@ -9,18 +9,23 @@ export function createPracticeRouter(practiceService: PracticeService) {
   router.get("/leaderboard", requireAuth, async (req: Request, res: Response, next: NextFunction) => {
     if (!req.auth) return;
     const parsed = leaderboardDifficultySchema.safeParse(req.query.difficulty ?? "ALL");
-    if (!parsed.success) {
+    const modeParsed = leaderboardModeSchema.safeParse(req.query.mode ?? "ALL");
+    if (!parsed.success || !modeParsed.success) {
       res.status(400).json({
         error: {
           code: "VALIDATION_ERROR",
-          message: "Invalid difficulty filter",
+          message: !parsed.success ? "Invalid difficulty filter" : "Invalid mode filter",
         },
       });
       return;
     }
 
     try {
-      const board = await practiceService.getGlobalLeaderboard(parsed.data, req.auth.user.id);
+      const board = await practiceService.getGlobalLeaderboard(
+        parsed.data,
+        req.auth.user.id,
+        modeParsed.data,
+      );
       res.status(200).json(board);
     } catch (err) {
       next(err);

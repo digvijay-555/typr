@@ -7,26 +7,63 @@ import {
   calculateRaceMetrics,
   computeKeystrokeDelta,
   evaluateTypingBuffer,
-  formatPromptText,
   getDefaultTextOptions,
+  normalizeTestConfig,
   type Difficulty,
   type GlobalLeaderboardEntry,
   type GlobalLeaderboardResponse,
   type LeaderboardDifficultyFilter,
+  type LeaderboardModeFilter,
+  type PracticeCompletedPayload,
   type PracticeInputAck,
   type PracticeInputPayload,
   type PracticeStartResponse,
   type SoloAnalyticsDatapoint,
   type SoloProfileAnalytics,
   type SoloRunResult,
+  type TestConfig,
   type TextOptions,
+  type TypingBufferEvaluation,
 } from "@neontype/shared";
 import { getCollections, type SoloRunDoc } from "../db/mongo";
 import { logger } from "../lib/logger";
 import { serverMetrics } from "../lib/metrics";
+import { selectPromptForConfig } from "../prompts/selectPrompt";
 
 const SOLO_SESSION_TTL_SECONDS = 900;
 const LEADERBOARD_CACHE_TTL_SECONDS = 60;
+const ALL_LEADERBOARD_MODES: LeaderboardModeFilter[] = [
+  "ALL",
+  "TIME_15",
+  "TIME_30",
+  "TIME_60",
+  "WORDS_10",
+  "WORDS_25",
+  "WORDS_50",
+  "WORDS_100",
+];
+
+function buildLeaderboardModeMatch(modeFilter: LeaderboardModeFilter): Record<string, unknown> {
+  switch (modeFilter) {
+    case "TIME_15":
+      return { "testConfig.mode": "TIME", "testConfig.timeLimitSeconds": 15 };
+    case "TIME_30":
+      return { "testConfig.mode": "TIME", "testConfig.timeLimitSeconds": 30 };
+    case "TIME_60":
+      return { "testConfig.mode": "TIME", "testConfig.timeLimitSeconds": 60 };
+    case "WORDS_10":
+      return { "testConfig.mode": "WORDS", "testConfig.wordCount": 10 };
+    case "WORDS_25":
+      return { "testConfig.mode": "WORDS", "testConfig.wordCount": 25 };
+    case "WORDS_50":
+      return { "testConfig.mode": "WORDS", "testConfig.wordCount": 50 };
+    case "WORDS_100":
+      return { "testConfig.mode": "WORDS", "testConfig.wordCount": 100 };
+    case "ALL":
+    default:
+      return {};
+  }
+}
 
 interface InternalSoloSession {
   runId: string;
@@ -34,11 +71,15 @@ interface InternalSoloSession {
   username: string;
   difficulty: Difficulty;
   textOptions: TextOptions;
+  testConfig: TestConfig;
   promptId: string;
   promptText: string;
   issuedAt: number;
   startedAt: number | null;
+  endsAt: number | null;
   finished: boolean;
+  finalizing: boolean;
+  timeLimitTimer: NodeJS.Timeout | null;
   acceptedText: string;
   totalCorrectKeystrokes: number;
   totalIncorrectKeystrokes: number;
@@ -54,10 +95,12 @@ interface SerializedSoloSession {
   username: string;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   promptId: string;
   promptText: string;
   issuedAt: number;
   startedAt: number | null;
+  endsAt: number | null;
   finished: boolean;
   acceptedText: string;
   totalCorrectKeystrokes: number;
@@ -70,12 +113,15 @@ export interface PracticeEngineOptions {
   maxCharsPerInputEvent?: number;
   maxInputEventsPerSecond?: number;
   maxPlausibleSoloWpm?: number;
+  timedRunDurationMsOverride?: number;
 }
 
 export class PracticeService {
   private readonly maxCharsPerInputEvent: number;
   private readonly maxInputEventsPerSecond: number;
   private readonly maxPlausibleSoloWpm: number;
+  private readonly timedRunDurationMsOverride?: number;
+  private timedCompletedNotifier?: (userId: string, payload: PracticeCompletedPayload) => void;
 
   private readonly activeSessions = new Map<string, InternalSoloSession>();
   private readonly lastPromptByUser = new Map<string, string>();
@@ -90,14 +136,47 @@ export class PracticeService {
     this.maxInputEventsPerSecond =
       options.maxInputEventsPerSecond ?? GAME_CONFIG.maxInputEventsPerSecond;
     this.maxPlausibleSoloWpm = options.maxPlausibleSoloWpm ?? GAME_CONFIG.maxPlausibleSoloWpm;
+    this.timedRunDurationMsOverride = options.timedRunDurationMsOverride;
+  }
+
+  public setTimedCompletedNotifier(
+    fn: (userId: string, payload: PracticeCompletedPayload) => void,
+  ): void {
+    this.timedCompletedNotifier = fn;
+  }
+
+  public shutdown(): void {
+    for (const session of this.activeSessions.values()) {
+      if (session.timeLimitTimer) {
+        clearTimeout(session.timeLimitTimer);
+        session.timeLimitTimer = null;
+      }
+    }
+    this.activeSessions.clear();
   }
 
   private sessionKey(userId: string): string {
     return `neontype:practice:${userId}`;
   }
 
-  private leaderboardKey(filter: LeaderboardDifficultyFilter): string {
-    return `neontype:leaderboard:${filter}`;
+  private leaderboardKey(
+    filter: LeaderboardDifficultyFilter,
+    modeFilter: LeaderboardModeFilter = "ALL",
+  ): string {
+    return `neontype:leaderboard:${filter}:${modeFilter}`;
+  }
+
+  private getEffectiveTimeLimitMs(config: TestConfig): number {
+    return this.timedRunDurationMsOverride ?? config.timeLimitSeconds * 1000;
+  }
+
+  private armTimedRunTimer(session: InternalSoloSession, delayMs: number): void {
+    if (session.timeLimitTimer) {
+      clearTimeout(session.timeLimitTimer);
+    }
+    session.timeLimitTimer = setTimeout(() => {
+      void this.finalizeTimedPracticeRun(session.userId, session.runId);
+    }, Math.max(10, delayMs + 15));
   }
 
   private async saveSessionToRedis(session: InternalSoloSession): Promise<void> {
@@ -108,10 +187,12 @@ export class PracticeService {
       username: session.username,
       difficulty: session.difficulty,
       textOptions: session.textOptions,
+      testConfig: session.testConfig,
       promptId: session.promptId,
       promptText: session.promptText,
       issuedAt: session.issuedAt,
       startedAt: session.startedAt,
+      endsAt: session.endsAt,
       finished: session.finished,
       acceptedText: session.acceptedText,
       totalCorrectKeystrokes: session.totalCorrectKeystrokes,
@@ -143,10 +224,17 @@ export class PracticeService {
       const hydrated: InternalSoloSession = {
         ...parsed,
         textOptions: parsed.textOptions ?? getDefaultTextOptions(parsed.difficulty),
+        testConfig: normalizeTestConfig(parsed.testConfig),
+        endsAt: parsed.endsAt ?? null,
+        finalizing: false,
+        timeLimitTimer: null,
         seenEventIds: new Map(),
         inputTimestamps: [],
       };
       this.activeSessions.set(userId, hydrated);
+      if (hydrated.testConfig.mode === "TIME" && hydrated.endsAt !== null && !hydrated.finished) {
+        this.armTimedRunTimer(hydrated, hydrated.endsAt - Date.now());
+      }
       return hydrated;
     } catch {
       return null;
@@ -154,6 +242,11 @@ export class PracticeService {
   }
 
   private async clearSession(userId: string): Promise<void> {
+    const existing = this.activeSessions.get(userId);
+    if (existing?.timeLimitTimer) {
+      clearTimeout(existing.timeLimitTimer);
+      existing.timeLimitTimer = null;
+    }
     this.activeSessions.delete(userId);
     if (this.redis) {
       await this.redis.del(this.sessionKey(userId)).catch(() => undefined);
@@ -162,34 +255,38 @@ export class PracticeService {
 
   private async invalidateLeaderboardCache(difficulty: Difficulty): Promise<void> {
     if (!this.redis) return;
-    await this.redis
-      .del(this.leaderboardKey("ALL"), this.leaderboardKey(difficulty))
-      .catch(() => undefined);
+    const keys: string[] = [];
+    for (const modeFilter of ALL_LEADERBOARD_MODES) {
+      keys.push(this.leaderboardKey("ALL", modeFilter));
+      keys.push(this.leaderboardKey(difficulty, modeFilter));
+    }
+    await this.redis.del(...keys).catch(() => undefined);
   }
 
   public async startPracticeRun(
     user: { id: string; username: string },
     difficulty: Difficulty,
     textOptionsInput?: TextOptions,
+    testConfigInput?: TestConfig,
   ): Promise<PracticeStartResponse> {
-    const { prompts } = getCollections(this.db);
-    const docs = await prompts
-      .find({ difficulty, isActive: true }, { projection: { _id: 1, text: 1 } })
-      .toArray();
-
-    if (docs.length === 0) {
-      throw new Error(`No active prompts available for ${difficulty}`);
+    const existing = this.activeSessions.get(user.id);
+    if (existing?.timeLimitTimer) {
+      clearTimeout(existing.timeLimitTimer);
+      existing.timeLimitTimer = null;
     }
-
-    const lastPromptId = this.lastPromptByUser.get(user.id);
-    const candidates =
-      docs.length > 1 && lastPromptId ? docs.filter((d) => d._id !== lastPromptId) : docs;
-    const chosen = candidates[crypto.randomInt(0, candidates.length)] ?? docs[0]!;
-    this.lastPromptByUser.set(user.id, chosen._id);
 
     const textOptions = textOptionsInput ?? getDefaultTextOptions(difficulty);
     const runId = crypto.randomUUID();
-    const formattedPromptText = formatPromptText(chosen.text, textOptions, runId);
+    const selected = await selectPromptForConfig({
+      db: this.db,
+      difficulty,
+      textOptions,
+      testConfig: testConfigInput,
+      lastPromptId: this.lastPromptByUser.get(user.id),
+      seed: runId,
+    });
+    this.lastPromptByUser.set(user.id, selected.primaryPromptId);
+
     const issuedAt = Date.now();
     const session: InternalSoloSession = {
       runId,
@@ -197,11 +294,15 @@ export class PracticeService {
       username: user.username,
       difficulty,
       textOptions,
-      promptId: chosen._id,
-      promptText: formattedPromptText,
+      testConfig: selected.testConfig,
+      promptId: selected.primaryPromptId,
+      promptText: selected.promptText,
       issuedAt,
       startedAt: null,
+      endsAt: null,
       finished: false,
+      finalizing: false,
+      timeLimitTimer: null,
       acceptedText: "",
       totalCorrectKeystrokes: 0,
       totalIncorrectKeystrokes: 0,
@@ -215,7 +316,14 @@ export class PracticeService {
     await this.saveSessionToRedis(session);
 
     logger.info(
-      { event: "practice_started", userId: user.id, runId: session.runId, difficulty, textOptions },
+      {
+        event: "practice_started",
+        userId: user.id,
+        runId: session.runId,
+        difficulty,
+        textOptions,
+        testConfig: session.testConfig,
+      },
       "Single player run issued",
     );
 
@@ -223,8 +331,9 @@ export class PracticeService {
       runId: session.runId,
       difficulty,
       textOptions,
-      promptText: formattedPromptText,
-      promptCharacterCount: formattedPromptText.length,
+      testConfig: session.testConfig,
+      promptText: selected.promptText,
+      promptCharacterCount: selected.promptText.length,
       issuedAt,
     };
   }
@@ -304,6 +413,23 @@ export class PracticeService {
 
     if (session.startedAt === null && payload.input.length > 0) {
       session.startedAt = now;
+      if (session.testConfig.mode === "TIME") {
+        const limitMs = this.getEffectiveTimeLimitMs(session.testConfig);
+        session.endsAt = now + limitMs;
+        this.armTimedRunTimer(session, limitMs);
+      }
+    }
+
+    // If timed run already hit server deadline before this packet arrived, finalize strictly up to prior accepted buffer
+    if (session.testConfig.mode === "TIME" && session.endsAt !== null && now >= session.endsAt) {
+      const priorEval = evaluateTypingBuffer(session.promptText, session.acceptedText);
+      return this.finalizeSoloSession(session, {
+        timedOut: true,
+        completedAt: session.endsAt,
+        evaluation: priorEval,
+        eventId: payload.eventId,
+        clientSequence: payload.clientSequence,
+      });
     }
 
     const evaluation = evaluateTypingBuffer(session.promptText, payload.input);
@@ -319,6 +445,16 @@ export class PracticeService {
     session.totalAttemptedKeystrokes += keystrokeDelta.addedAttempted;
     session.lastClientSequence = payload.clientSequence;
 
+    if (evaluation.completed) {
+      return this.finalizeSoloSession(session, {
+        timedOut: false,
+        completedAt: now,
+        evaluation,
+        eventId: payload.eventId,
+        clientSequence: payload.clientSequence,
+      });
+    }
+
     const elapsedMs = session.startedAt !== null ? Math.max(0, now - session.startedAt) : 0;
     const metrics = calculateRaceMetrics({
       promptText: session.promptText,
@@ -327,113 +463,8 @@ export class PracticeService {
       totalIncorrectKeystrokes: session.totalIncorrectKeystrokes,
       totalAttemptedKeystrokes: session.totalAttemptedKeystrokes,
       elapsedMs,
-      isFinal: evaluation.completed,
+      isFinal: false,
     });
-
-    if (evaluation.completed) {
-      if (metrics.netWpm > this.maxPlausibleSoloWpm) {
-        logger.warn(
-          {
-            event: "suspicious_solo_wpm",
-            userId: user.id,
-            runId: session.runId,
-            netWpm: metrics.netWpm,
-          },
-          "Rejected implausible Single Player WPM from Global Leaderboard",
-        );
-        await this.clearSession(user.id);
-        return failAck("Run exceeded maximum plausible typing speed and was not ranked.");
-      }
-
-      session.finished = true;
-      const completionTimeMs = Math.max(1, now - (session.startedAt ?? now));
-      const { soloRuns } = getCollections(this.db);
-
-      const previousBest = await soloRuns.findOne(
-        { userId: user.id, difficulty: session.difficulty },
-        { sort: { netWpm: -1, accuracy: -1, completionTimeMs: 1 } },
-      );
-
-      const createdAt = new Date(now);
-      const doc: SoloRunDoc = {
-        _id: session.runId,
-        userId: user.id,
-        username: session.username,
-        promptId: session.promptId,
-        difficulty: session.difficulty,
-        textOptions: session.textOptions,
-        netWpm: metrics.netWpm,
-        grossWpm: metrics.grossWpm,
-        accuracy: metrics.accuracy,
-        correctCharacters: metrics.correctCharacters,
-        incorrectCharacters: metrics.incorrectCharacters,
-        attemptedCharacters: metrics.attemptedCharacters,
-        completionTimeMs,
-        createdAt,
-      };
-
-      await soloRuns.insertOne(doc);
-      await this.clearSession(user.id);
-      await this.invalidateLeaderboardCache(session.difficulty);
-
-      const isNewPersonalBest =
-        !previousBest ||
-        metrics.netWpm > previousBest.netWpm ||
-        (metrics.netWpm === previousBest.netWpm && metrics.accuracy > previousBest.accuracy);
-
-      const board = await this.getGlobalLeaderboard("ALL", user.id);
-
-      const result: SoloRunResult = {
-        runId: session.runId,
-        userId: user.id,
-        displayName: session.username,
-        difficulty: session.difficulty,
-        textOptions: session.textOptions,
-        netWpm: metrics.netWpm,
-        grossWpm: metrics.grossWpm,
-        accuracy: metrics.accuracy,
-        correctCharacters: metrics.correctCharacters,
-        incorrectCharacters: metrics.incorrectCharacters,
-        attemptedCharacters: metrics.attemptedCharacters,
-        completionTimeMs,
-        isNewPersonalBest,
-        globalRank: board.yourEntry?.rank ?? null,
-        createdAt: createdAt.toISOString(),
-      };
-
-      logger.info(
-        {
-          event: "practice_completed",
-          userId: user.id,
-          runId: session.runId,
-          difficulty: session.difficulty,
-          netWpm: metrics.netWpm,
-          globalRank: result.globalRank,
-        },
-        "Single player run verified and saved",
-      );
-
-      const ack: PracticeInputAck = {
-        ok: true,
-        runId: session.runId,
-        eventId: payload.eventId,
-        clientSequence: payload.clientSequence,
-        startedAt: session.startedAt,
-        finishedAt: now,
-        serverTimestamp: now,
-        acceptedCharacters: evaluation.correctPrefixLength,
-        correctCharacters: metrics.correctCharacters,
-        incorrectCharacters: metrics.incorrectCharacters,
-        attemptedCharacters: metrics.attemptedCharacters,
-        progressPercent: metrics.progressPercent,
-        wpm: metrics.netWpm,
-        grossWpm: metrics.grossWpm,
-        accuracy: metrics.accuracy,
-        finished: true,
-        result,
-      };
-      return ack;
-    }
 
     await this.saveSessionToRedis(session);
 
@@ -443,6 +474,7 @@ export class PracticeService {
       eventId: payload.eventId,
       clientSequence: payload.clientSequence,
       startedAt: session.startedAt,
+      endsAt: session.endsAt,
       finishedAt: null,
       serverTimestamp: now,
       acceptedCharacters: evaluation.correctPrefixLength,
@@ -467,16 +499,219 @@ export class PracticeService {
     return ack;
   }
 
+  private async finalizeTimedPracticeRun(userId: string, runId: string): Promise<void> {
+    const session = this.activeSessions.get(userId);
+    if (!session || session.runId !== runId || session.finished || session.finalizing) {
+      return;
+    }
+    const evaluation = evaluateTypingBuffer(session.promptText, session.acceptedText);
+    const ack = await this.finalizeSoloSession(session, {
+      timedOut: true,
+      completedAt: session.endsAt ?? Date.now(),
+      evaluation,
+      eventId: `${session.runId}-timeout`,
+      clientSequence: Math.max(0, session.lastClientSequence + 1),
+    });
+    if (this.timedCompletedNotifier) {
+      this.timedCompletedNotifier(userId, {
+        runId: session.runId,
+        timedOut: true,
+        ack,
+      });
+    }
+  }
+
+  private async finalizeSoloSession(
+    session: InternalSoloSession,
+    opts: {
+      timedOut: boolean;
+      completedAt: number;
+      evaluation: TypingBufferEvaluation;
+      eventId: string;
+      clientSequence: number;
+    },
+  ): Promise<PracticeInputAck> {
+    const now = Date.now();
+    if (session.finished || session.finalizing) {
+      return {
+        ok: false,
+        runId: session.runId,
+        eventId: opts.eventId,
+        clientSequence: opts.clientSequence,
+        startedAt: session.startedAt,
+        endsAt: session.endsAt,
+        finishedAt: now,
+        serverTimestamp: now,
+        acceptedCharacters: 0,
+        correctCharacters: 0,
+        incorrectCharacters: 0,
+        attemptedCharacters: 0,
+        progressPercent: 100,
+        wpm: 0,
+        grossWpm: 0,
+        accuracy: 100,
+        finished: true,
+        error: "This Single Player run is already finished.",
+      };
+    }
+
+    session.finalizing = true;
+    if (session.timeLimitTimer) {
+      clearTimeout(session.timeLimitTimer);
+      session.timeLimitTimer = null;
+    }
+
+    const elapsedMs =
+      opts.timedOut && session.testConfig.mode === "TIME"
+        ? this.getEffectiveTimeLimitMs(session.testConfig)
+        : Math.max(1, opts.completedAt - (session.startedAt ?? opts.completedAt));
+
+    const metrics = calculateRaceMetrics({
+      promptText: session.promptText,
+      evaluation: opts.evaluation,
+      totalCorrectKeystrokes: session.totalCorrectKeystrokes,
+      totalIncorrectKeystrokes: session.totalIncorrectKeystrokes,
+      totalAttemptedKeystrokes: session.totalAttemptedKeystrokes,
+      elapsedMs,
+      isFinal: true,
+    });
+
+    if (metrics.netWpm > this.maxPlausibleSoloWpm) {
+      logger.warn(
+        {
+          event: "suspicious_solo_wpm",
+          userId: session.userId,
+          runId: session.runId,
+          netWpm: metrics.netWpm,
+        },
+        "Rejected implausible Single Player WPM from Global Leaderboard",
+      );
+      await this.clearSession(session.userId);
+      return {
+        ok: false,
+        runId: session.runId,
+        eventId: opts.eventId,
+        clientSequence: opts.clientSequence,
+        startedAt: session.startedAt,
+        endsAt: session.endsAt,
+        finishedAt: null,
+        serverTimestamp: now,
+        acceptedCharacters: 0,
+        correctCharacters: 0,
+        incorrectCharacters: 0,
+        attemptedCharacters: 0,
+        progressPercent: 0,
+        wpm: 0,
+        grossWpm: 0,
+        accuracy: 100,
+        finished: false,
+        error: "Run exceeded maximum plausible typing speed and was not ranked.",
+      };
+    }
+
+    session.finished = true;
+    const completionTimeMs = elapsedMs;
+    const { soloRuns } = getCollections(this.db);
+
+    const previousBest = await soloRuns.findOne(
+      { userId: session.userId, difficulty: session.difficulty },
+      { sort: { netWpm: -1, accuracy: -1, completionTimeMs: 1 } },
+    );
+
+    const createdAt = new Date(opts.completedAt);
+    const doc: SoloRunDoc = {
+      _id: session.runId,
+      userId: session.userId,
+      username: session.username,
+      promptId: session.promptId,
+      difficulty: session.difficulty,
+      textOptions: session.textOptions,
+      testConfig: session.testConfig,
+      netWpm: metrics.netWpm,
+      grossWpm: metrics.grossWpm,
+      accuracy: metrics.accuracy,
+      correctCharacters: metrics.correctCharacters,
+      incorrectCharacters: metrics.incorrectCharacters,
+      attemptedCharacters: metrics.attemptedCharacters,
+      completionTimeMs,
+      createdAt,
+    };
+
+    await soloRuns.insertOne(doc);
+    await this.clearSession(session.userId);
+    await this.invalidateLeaderboardCache(session.difficulty);
+
+    const board = await this.getGlobalLeaderboard("ALL", session.userId, "ALL");
+    const isNewPersonalBest =
+      !previousBest ||
+      metrics.netWpm > previousBest.netWpm ||
+      (metrics.netWpm === previousBest.netWpm && metrics.accuracy > previousBest.accuracy);
+
+    const result: SoloRunResult = {
+      runId: session.runId,
+      userId: session.userId,
+      displayName: session.username,
+      difficulty: session.difficulty,
+      textOptions: session.textOptions,
+      testConfig: session.testConfig,
+      netWpm: metrics.netWpm,
+      grossWpm: metrics.grossWpm,
+      accuracy: metrics.accuracy,
+      correctCharacters: metrics.correctCharacters,
+      incorrectCharacters: metrics.incorrectCharacters,
+      attemptedCharacters: metrics.attemptedCharacters,
+      completionTimeMs,
+      isNewPersonalBest,
+      globalRank: board.yourEntry?.rank ?? null,
+      createdAt: createdAt.toISOString(),
+    };
+
+    logger.info(
+      {
+        event: "practice_completed",
+        userId: session.userId,
+        runId: session.runId,
+        difficulty: session.difficulty,
+        testConfig: session.testConfig,
+        netWpm: metrics.netWpm,
+        globalRank: result.globalRank,
+      },
+      "Single player run verified and saved",
+    );
+
+    return {
+      ok: true,
+      runId: session.runId,
+      eventId: opts.eventId,
+      clientSequence: opts.clientSequence,
+      startedAt: session.startedAt,
+      endsAt: session.endsAt,
+      finishedAt: opts.completedAt,
+      serverTimestamp: now,
+      acceptedCharacters: opts.evaluation.correctPrefixLength,
+      correctCharacters: metrics.correctCharacters,
+      incorrectCharacters: metrics.incorrectCharacters,
+      attemptedCharacters: metrics.attemptedCharacters,
+      progressPercent: 100,
+      wpm: metrics.netWpm,
+      grossWpm: metrics.grossWpm,
+      accuracy: metrics.accuracy,
+      finished: true,
+      result,
+    };
+  }
+
   public async getGlobalLeaderboard(
     filter: LeaderboardDifficultyFilter,
     viewerUserId?: string,
+    modeFilter: LeaderboardModeFilter = "ALL",
   ): Promise<GlobalLeaderboardResponse> {
     let rankedEntries: GlobalLeaderboardEntry[] | null = null;
     let updatedAt = new Date().toISOString();
 
     if (this.redis) {
       try {
-        const cachedRaw = await this.redis.get(this.leaderboardKey(filter));
+        const cachedRaw = await this.redis.get(this.leaderboardKey(filter, modeFilter));
         if (cachedRaw) {
           const parsed = JSON.parse(cachedRaw) as {
             entries: GlobalLeaderboardEntry[];
@@ -492,7 +727,10 @@ export class PracticeService {
 
     if (!rankedEntries) {
       const { soloRuns } = getCollections(this.db);
-      const matchStage = filter === "ALL" ? {} : { difficulty: filter };
+      const matchStage: Record<string, unknown> = {
+        ...(filter === "ALL" ? {} : { difficulty: filter }),
+        ...buildLeaderboardModeMatch(modeFilter),
+      };
 
       const aggregated = await soloRuns
         .aggregate<SoloRunDoc>([
@@ -529,6 +767,7 @@ export class PracticeService {
         displayName: doc.username,
         difficulty: doc.difficulty,
         textOptions: doc.textOptions,
+        testConfig: doc.testConfig,
         netWpm: doc.netWpm,
         grossWpm: doc.grossWpm,
         accuracy: doc.accuracy,
@@ -541,7 +780,7 @@ export class PracticeService {
       if (this.redis) {
         await this.redis
           .set(
-            this.leaderboardKey(filter),
+            this.leaderboardKey(filter, modeFilter),
             JSON.stringify({ entries: rankedEntries, updatedAt }),
             "EX",
             LEADERBOARD_CACHE_TTL_SECONDS,
@@ -556,6 +795,7 @@ export class PracticeService {
 
     return {
       difficulty: filter,
+      modeFilter,
       entries: rankedEntries.slice(0, 50),
       yourEntry,
       updatedAt,
@@ -601,6 +841,7 @@ export class PracticeService {
       displayName: doc.username,
       difficulty: doc.difficulty,
       textOptions: doc.textOptions,
+      testConfig: doc.testConfig,
       netWpm: doc.netWpm,
       grossWpm: doc.grossWpm,
       accuracy: doc.accuracy,
@@ -699,6 +940,7 @@ export class PracticeService {
         runNumber,
         runId: doc._id,
         difficulty: doc.difficulty,
+        testConfig: doc.testConfig,
         netWpm: doc.netWpm,
         grossWpm: doc.grossWpm,
         accuracy: doc.accuracy,

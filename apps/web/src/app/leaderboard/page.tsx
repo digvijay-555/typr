@@ -3,8 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Trophy, Zap } from "lucide-react";
-import type { GlobalLeaderboardResponse, LeaderboardDifficultyFilter } from "@neontype/shared";
+import type {
+  GlobalLeaderboardResponse,
+  LeaderboardDifficultyFilter,
+  LeaderboardModeFilter,
+} from "@neontype/shared";
 import { ProtectedShell } from "@/components/ProtectedShell";
+import { TestConfigBadge } from "@/components/TestConfigSelector";
 import { TextOptionsSummary } from "@/components/TextOptionsToggles";
 import { useAuth } from "@/components/AuthProvider";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -16,9 +21,21 @@ const FILTERS: Array<{ value: LeaderboardDifficultyFilter; label: string }> = [
   { value: "HARD", label: "Hard" },
 ];
 
+const MODE_FILTERS: Array<{ value: LeaderboardModeFilter; label: string }> = [
+  { value: "ALL", label: "All Modes" },
+  { value: "TIME_15", label: "15s" },
+  { value: "TIME_30", label: "30s" },
+  { value: "TIME_60", label: "60s" },
+  { value: "WORDS_10", label: "10 Words" },
+  { value: "WORDS_25", label: "25 Words" },
+  { value: "WORDS_50", label: "50 Words" },
+  { value: "WORDS_100", label: "100 Words" },
+];
+
 function LeaderboardContent() {
   const { user } = useAuth();
   const [filter, setFilter] = useState<LeaderboardDifficultyFilter>("ALL");
+  const [modeFilter, setModeFilter] = useState<LeaderboardModeFilter>("ALL");
   const [data, setData] = useState<GlobalLeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +45,9 @@ function LeaderboardContent() {
     setLoading(true);
     setError(null);
 
-    apiFetch<GlobalLeaderboardResponse>(`/api/leaderboard?difficulty=${filter}`)
+    apiFetch<GlobalLeaderboardResponse>(
+      `/api/leaderboard?difficulty=${filter}&mode=${modeFilter}`,
+    )
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -44,7 +63,7 @@ function LeaderboardContent() {
     return () => {
       cancelled = true;
     };
-  }, [filter]);
+  }, [filter, modeFilter]);
 
   return (
     <div className="space-y-6">
@@ -72,27 +91,47 @@ function LeaderboardContent() {
         </Link>
       </section>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {FILTERS.map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            onClick={() => setFilter(item.value)}
-            className={`rounded-sm border px-3.5 py-1.5 font-mono text-xs transition-colors ${
-              filter === item.value
-                ? "border-neon-cyan bg-neon-cyan/15 text-neon-cyan"
-                : "border-border bg-surface text-text-secondary hover:text-text-primary"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {FILTERS.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              onClick={() => setFilter(item.value)}
+              className={`rounded-sm border px-3.5 py-1.5 font-mono text-xs transition-colors ${
+                filter === item.value
+                  ? "border-neon-cyan bg-neon-cyan/15 text-neon-cyan"
+                  : "border-border bg-surface text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {MODE_FILTERS.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              data-testid={`leaderboard-mode-${item.value.toLowerCase()}`}
+              onClick={() => setModeFilter(item.value)}
+              className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                modeFilter === item.value
+                  ? "border-neon-purple/70 bg-neon-purple/15 text-neon-purple"
+                  : "border-border bg-surface text-text-muted hover:text-text-primary"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {data && (
         <section className="rounded-md border border-border bg-surface p-5">
           <div className="font-mono text-xs uppercase tracking-wider text-text-muted">
-            YOUR GLOBAL STANDING ({filter})
+            YOUR GLOBAL STANDING ({filter} · {modeFilter})
           </div>
           {data.yourEntry ? (
             <div className="mt-3 grid grid-cols-2 gap-4 font-mono sm:grid-cols-5">
@@ -122,8 +161,9 @@ function LeaderboardContent() {
               </div>
               <div>
                 <div className="text-[11px] text-text-muted">DIFFICULTY</div>
-                <div className="mt-0.5 text-xl font-bold text-text-secondary">
-                  {data.yourEntry.difficulty}
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xl font-bold text-text-secondary">
+                  <span>{data.yourEntry.difficulty}</span>
+                  <TestConfigBadge config={data.yourEntry.testConfig} compact />
                 </div>
               </div>
             </div>
@@ -185,6 +225,7 @@ function LeaderboardContent() {
                     <td className="px-4 py-3 text-text-secondary">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span>{entry.difficulty}</span>
+                        <TestConfigBadge config={entry.testConfig} compact />
                         <TextOptionsSummary options={entry.textOptions} />
                       </div>
                     </td>

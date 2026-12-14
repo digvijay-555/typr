@@ -209,6 +209,7 @@ export function createRealtimeServer(ctx: AppContext) {
 
   const closeRealtime = async () => {
     raceEngine?.shutdown();
+    practiceService?.shutdown();
     await new Promise<void>((resolve) => io.close(() => resolve()));
     if (redisSubClient) {
       await redisSubClient.quit().catch(() => {

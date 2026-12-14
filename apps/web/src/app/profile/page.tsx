@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, Trophy, Zap } from "lucide-react";
-import type { MultiplayerProfileAnalytics, SoloProfileAnalytics } from "@neontype/shared";
+import {
+  formatTestConfigLabel,
+  type MultiplayerProfileAnalytics,
+  type SoloProfileAnalytics,
+} from "@neontype/shared";
 import { AnalyticsTrendChart, type ChartDatapointItem } from "@/components/AnalyticsTrendChart";
 import {
   DifficultyBreakdownTable,
@@ -11,6 +15,7 @@ import {
   formatMsDuration,
 } from "@/components/ProfileAnalyticsWidgets";
 import { ProtectedShell } from "@/components/ProtectedShell";
+import { TestConfigBadge } from "@/components/TestConfigSelector";
 import { TextOptionsSummary } from "@/components/TextOptionsToggles";
 import { useAuth } from "@/components/AuthProvider";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -62,7 +67,7 @@ function ProfileContent() {
       indexLabel: `#${d.runNumber}`,
       primaryValue: d.netWpm,
       secondaryValue: d.grossWpm,
-      subtitle: `${d.difficulty} · ${new Date(d.createdAt).toLocaleDateString()}`,
+      subtitle: `${d.difficulty} · ${formatTestConfigLabel(d.testConfig)} · ${new Date(d.createdAt).toLocaleDateString()}`,
       detailLines: [
         `Net ${Math.round(d.netWpm)} WPM`,
         `Gross ${Math.round(d.grossWpm)} WPM`,
@@ -78,7 +83,7 @@ function ProfileContent() {
     return solo.datapoints.map((d) => ({
       indexLabel: `#${d.runNumber}`,
       primaryValue: d.accuracy,
-      subtitle: `${d.difficulty} · ${new Date(d.createdAt).toLocaleDateString()}`,
+      subtitle: `${d.difficulty} · ${formatTestConfigLabel(d.testConfig)} · ${new Date(d.createdAt).toLocaleDateString()}`,
       detailLines: [
         `Accuracy ${d.accuracy.toFixed(1)}%`,
         `Net ${Math.round(d.netWpm)} WPM`,
@@ -94,7 +99,7 @@ function ProfileContent() {
       indexLabel: `#${d.raceNumber}`,
       primaryValue: d.netWpm,
       secondaryValue: d.grossWpm,
-      subtitle: `#${d.roomCode} · ${d.difficulty} · ${new Date(d.createdAt).toLocaleDateString()}`,
+      subtitle: `#${d.roomCode} · ${d.difficulty} · ${formatTestConfigLabel(d.testConfig)} · ${new Date(d.createdAt).toLocaleDateString()}`,
       detailLines: [
         `Net ${Math.round(d.netWpm)} WPM`,
         `Gross ${Math.round(d.grossWpm)} WPM`,
@@ -110,7 +115,7 @@ function ProfileContent() {
     return multi.datapoints.map((d) => ({
       indexLabel: `#${d.raceNumber}`,
       primaryValue: d.accuracy,
-      subtitle: `#${d.roomCode} · ${d.difficulty} · ${new Date(d.createdAt).toLocaleDateString()}`,
+      subtitle: `#${d.roomCode} · ${d.difficulty} · ${formatTestConfigLabel(d.testConfig)} · ${new Date(d.createdAt).toLocaleDateString()}`,
       detailLines: [
         `Accuracy ${d.accuracy.toFixed(1)}%`,
         `Net ${Math.round(d.netWpm)} WPM`,
@@ -369,7 +374,10 @@ function ProfileContent() {
                           {new Date(item.createdAt).toLocaleString()}
                         </td>
                         <td className="py-2.5 pr-4 font-semibold text-text-primary">
-                          {item.difficulty}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{item.difficulty}</span>
+                            <TestConfigBadge config={item.testConfig} compact />
+                          </div>
                         </td>
                         <td className="py-2.5 pr-4">
                           <TextOptionsSummary options={item.textOptions} />
@@ -557,7 +565,10 @@ function ProfileContent() {
                           {new Date(row.createdAt).toLocaleString()}
                         </td>
                         <td className="py-2.5 pr-4 font-semibold text-text-primary">
-                          {row.difficulty}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{row.difficulty}</span>
+                            <TestConfigBadge config={row.testConfig} compact />
+                          </div>
                         </td>
                         <td className="py-2.5 pr-4 text-text-secondary">{row.resultStatus}</td>
                         <td className="py-2.5 pr-4 text-neon-cyan">

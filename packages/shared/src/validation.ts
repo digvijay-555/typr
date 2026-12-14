@@ -3,7 +3,30 @@ import { GAME_CONFIG } from "./config";
 
 export const difficultySchema = z.enum(["EASY", "MEDIUM", "HARD"]);
 export const leaderboardDifficultySchema = z.enum(["ALL", "EASY", "MEDIUM", "HARD"]);
+export const leaderboardModeSchema = z.enum([
+  "ALL",
+  "TIME_15",
+  "TIME_30",
+  "TIME_60",
+  "WORDS_10",
+  "WORDS_25",
+  "WORDS_50",
+  "WORDS_100",
+]);
 export const memberRoleSchema = z.enum(["PLAYER", "SPECTATOR"]);
+export const testModeSchema = z.enum(["WORDS", "TIME"]);
+export const timeLimitSecondsSchema = z.union([z.literal(15), z.literal(30), z.literal(60)]);
+export const wordCountTargetSchema = z.union([
+  z.literal(10),
+  z.literal(25),
+  z.literal(50),
+  z.literal(100),
+]);
+export const testConfigSchema = z.object({
+  mode: testModeSchema,
+  timeLimitSeconds: timeLimitSecondsSchema,
+  wordCount: wordCountTargetSchema,
+});
 export const textOptionsSchema = z.object({
   punctuation: z.boolean(),
   capitals: z.boolean(),
@@ -80,6 +103,7 @@ export const createRoomSchema = z.object({
   name: roomNameSchema.optional(),
   difficulty: difficultySchema.default("MEDIUM"),
   textOptions: textOptionsSchema.optional(),
+  testConfig: testConfigSchema.optional(),
 });
 
 export const joinRoomSchema = z.object({
@@ -112,6 +136,11 @@ export const roomTextOptionsPayloadSchema = z.object({
   textOptions: textOptionsSchema,
 });
 
+export const roomTestConfigPayloadSchema = z.object({
+  roomId: uuidSchema,
+  testConfig: testConfigSchema,
+});
+
 export const roomKickPayloadSchema = z.object({
   roomId: uuidSchema,
   targetUserId: uuidSchema,
@@ -140,6 +169,7 @@ export const raceRematchPayloadSchema = z.object({
 export const practiceStartPayloadSchema = z.object({
   difficulty: difficultySchema,
   textOptions: textOptionsSchema.optional(),
+  testConfig: testConfigSchema.optional(),
 });
 
 export const practiceInputPayloadSchema = z.object({

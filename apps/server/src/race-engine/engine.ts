@@ -5,8 +5,8 @@ import {
   calculateRaceMetrics,
   computeKeystrokeDelta,
   evaluateTypingBuffer,
-  formatPromptText,
   getDefaultTextOptions,
+  normalizeTestConfig,
   rankRacePlayers,
   type Difficulty,
   type RaceCompletedPayload,
@@ -14,11 +14,13 @@ import {
   type RaceInputPayload,
   type RacePlayerState,
   type RoomSnapshot,
+  type TestConfig,
   type TextOptions,
 } from "@neontype/shared";
 import { getCollections } from "../db/mongo";
 import { logger } from "../lib/logger";
 import { serverMetrics } from "../lib/metrics";
+import { selectPromptForConfig } from "../prompts/selectPrompt";
 import type { TypedSocketServer } from "../realtime/gateway";
 import { roomChannel } from "../realtime/gateway";
 import type { RedisPlayerCheckpoint, RedisRaceStore } from "../realtime/redisState";
@@ -29,6 +31,7 @@ export interface RaceEngineOptions {
   countdownMs?: number;
   reconnectGraceMs?: number;
   maxRaceDurationMs?: number;
+  timedRaceDurationMsOverride?: number;
   progressBroadcastIntervalMs?: number;
   maxCharsPerInputEvent?: number;
   maxInputEventsPerSecond?: number;
@@ -66,6 +69,8 @@ interface RoomRaceSession {
   raceId: string;
   difficulty: Difficulty;
   textOptions: TextOptions;
+  testConfig: TestConfig;
+  effectiveTimeLimitMs: number | null;
   promptId: string;
   promptText: string;
   status: "COUNTDOWN" | "RUNNING";
@@ -127,6 +132,7 @@ export class RaceEngine {
   private readonly countdownMs: number;
   private readonly reconnectGraceMs: number;
   private readonly maxRaceDurationMs: number;
+  private readonly timedRaceDurationMsOverride?: number;
   private readonly progressBroadcastIntervalMs: number;
   private readonly maxCharsPerInputEvent: number;
   private readonly maxInputEventsPerSecond: number;
@@ -146,6 +152,7 @@ export class RaceEngine {
     this.countdownMs = options.countdownMs ?? GAME_CONFIG.countdownSeconds * 1000;
     this.reconnectGraceMs = options.reconnectGraceMs ?? GAME_CONFIG.reconnectGraceMs;
     this.maxRaceDurationMs = options.maxRaceDurationMs ?? GAME_CONFIG.maxRaceDurationMs;
+    this.timedRaceDurationMsOverride = options.timedRaceDurationMsOverride;
     this.progressBroadcastIntervalMs =
       options.progressBroadcastIntervalMs ?? GAME_CONFIG.progressBroadcastIntervalMs;
     this.maxCharsPerInputEvent =
@@ -180,25 +187,6 @@ export class RaceEngine {
     };
   }
 
-  private async selectPromptForRoom(
-    roomId: string,
-    difficulty: Difficulty,
-  ): Promise<{ id: string; text: string }> {
-    const { prompts } = getCollections(this.db);
-    const docs = await prompts
-      .find({ difficulty, isActive: true }, { projection: { _id: 1, text: 1 } })
-      .toArray();
-
-    if (docs.length === 0) {
-      throw new RoomError("NO_PROMPTS", 500, `No active prompts available for ${difficulty}`);
-    }
-    const lastId = this.lastPromptIdByRoom.get(roomId);
-    const candidates = docs.length > 1 && lastId ? docs.filter((r) => r._id !== lastId) : docs;
-    const chosen = candidates[crypto.randomInt(0, candidates.length)] ?? docs[0]!;
-    this.lastPromptIdByRoom.set(roomId, chosen._id);
-    return { id: chosen._id, text: chosen.text };
-  }
-
   public decorateSnapshot(snapshot: RoomSnapshot, viewerUserId?: string): RoomSnapshot {
     const session = this.activeRaces.get(snapshot.roomId);
     if (session) {
@@ -212,6 +200,7 @@ export class RaceEngine {
           promptText: session.status === "RUNNING" ? session.promptText : "",
           promptCharacterCount: session.promptText.length,
           difficulty: session.difficulty,
+          testConfig: session.testConfig,
           countdownStartedAt: session.countdownStartedAt,
           countdownEndsAt: session.countdownEndsAt,
           startedAt: session.startedAt,
@@ -289,7 +278,26 @@ export class RaceEngine {
       );
     }
 
-    const prompt = await this.selectPromptForRoom(roomId, room.difficulty);
+    const raceId = crypto.randomUUID();
+    const textOptions = room.textOptions ?? getDefaultTextOptions(room.difficulty);
+    const testConfig = normalizeTestConfig(room.testConfig);
+
+    let selectedPrompt: { primaryPromptId: string; promptText: string; testConfig: TestConfig };
+    try {
+      selectedPrompt = await selectPromptForConfig({
+        db: this.db,
+        difficulty: room.difficulty,
+        textOptions,
+        testConfig,
+        lastPromptId: this.lastPromptIdByRoom.get(roomId),
+        seed: raceId,
+      });
+      this.lastPromptIdByRoom.set(roomId, selectedPrompt.primaryPromptId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `No active prompts available for ${room.difficulty}`;
+      throw new RoomError("NO_PROMPTS", 500, msg);
+    }
+
     const nowDate = new Date();
     const updatedRoom = await rooms.findOneAndUpdate(
       { _id: roomId, hostUserId: actorUserId, status: "WAITING" },
@@ -301,18 +309,16 @@ export class RaceEngine {
       throw new RoomError("INVALID_STATE", 409, "Race could not be started from current state.");
     }
 
-    const raceId = crypto.randomUUID();
-    const textOptions =
-      updatedRoom.textOptions ?? getDefaultTextOptions(updatedRoom.difficulty);
-    const formattedPromptText = formatPromptText(prompt.text, textOptions, raceId);
+    const formattedPromptText = selectedPrompt.promptText;
 
     await races.insertOne({
       _id: raceId,
       roomId,
       roomCode: updatedRoom.code,
-      promptId: prompt.id,
+      promptId: selectedPrompt.primaryPromptId,
       difficulty: updatedRoom.difficulty,
       textOptions,
+      testConfig,
       status: "COUNTDOWN",
       countdownStartedAt: nowDate,
       startedAt: null,
@@ -358,7 +364,9 @@ export class RaceEngine {
       raceId,
       difficulty: updatedRoom.difficulty,
       textOptions,
-      promptId: prompt.id,
+      testConfig,
+      effectiveTimeLimitMs: null,
+      promptId: selectedPrompt.primaryPromptId,
       promptText: formattedPromptText,
       status: "COUNTDOWN",
       sequence: 1,
@@ -387,6 +395,7 @@ export class RaceEngine {
         roomCode: session.roomCode,
         raceId: session.raceId,
         difficulty: session.difficulty,
+        testConfig: session.testConfig,
         promptId: session.promptId,
         promptText: session.promptText,
         status: "COUNTDOWN",
@@ -413,6 +422,7 @@ export class RaceEngine {
         hostUserId: baseSnapshot.hostUserId,
         difficulty: baseSnapshot.difficulty,
         textOptions: baseSnapshot.textOptions,
+        testConfig: session.testConfig,
         status: "COUNTDOWN",
         version: baseSnapshot.version,
         members: baseSnapshot.members,
@@ -425,6 +435,7 @@ export class RaceEngine {
       raceId,
       sequence: session.sequence,
       difficulty: updatedRoom.difficulty,
+      testConfig: session.testConfig,
       countdownStartedAt: now,
       countdownEndsAt,
       serverTimestamp: now,
@@ -449,10 +460,15 @@ export class RaceEngine {
     }
 
     const startedAt = Date.now();
-    const endsAt = startedAt + this.maxRaceDurationMs;
+    const raceDurationMs =
+      session.testConfig.mode === "TIME"
+        ? (this.timedRaceDurationMsOverride ?? session.testConfig.timeLimitSeconds * 1000)
+        : this.maxRaceDurationMs;
+    const endsAt = startedAt + raceDurationMs;
     session.status = "RUNNING";
     session.startedAt = startedAt;
     session.endsAt = endsAt;
+    session.effectiveTimeLimitMs = session.testConfig.mode === "TIME" ? raceDurationMs : null;
     session.sequence += 1;
     session.lastHeartbeatAt = startedAt;
 
@@ -479,6 +495,7 @@ export class RaceEngine {
         roomCode: session.roomCode,
         raceId: session.raceId,
         difficulty: session.difficulty,
+        testConfig: session.testConfig,
         promptId: session.promptId,
         promptText: session.promptText,
         status: "RUNNING",
@@ -497,6 +514,7 @@ export class RaceEngine {
         hostUserId: baseSnapshot.hostUserId,
         difficulty: baseSnapshot.difficulty,
         textOptions: baseSnapshot.textOptions,
+        testConfig: session.testConfig,
         status: "RUNNING",
         version: baseSnapshot.version,
         members: baseSnapshot.members,
@@ -509,6 +527,7 @@ export class RaceEngine {
       raceId: session.raceId,
       sequence: session.sequence,
       difficulty: session.difficulty,
+      testConfig: session.testConfig,
       promptText: session.promptText,
       promptCharacterCount: session.promptText.length,
       startedAt,
@@ -522,7 +541,7 @@ export class RaceEngine {
 
     session.raceTimeoutTimer = setTimeout(() => {
       void this.finalizeRace(roomId);
-    }, this.maxRaceDurationMs);
+    }, raceDurationMs);
 
     logger.info({ event: "race_started", roomId, raceId: session.raceId }, "Race started");
   }
@@ -883,8 +902,20 @@ export class RaceEngine {
     const startedAt = session.startedAt ?? session.countdownStartedAt;
     session.sequence += 1;
 
+    const timeLimitMs =
+      session.effectiveTimeLimitMs ?? session.testConfig.timeLimitSeconds * 1000;
+    const isTimedClockExpiry =
+      session.testConfig.mode === "TIME" &&
+      session.startedAt !== null &&
+      endedAt >= session.startedAt + timeLimitMs - 50;
+
     for (const p of session.players.values()) {
       if (p.finishedAt === null && session.startedAt) {
+        const markTimedFinished =
+          isTimedClockExpiry &&
+          !p.forfeited &&
+          p.status !== "disconnected" &&
+          p.attemptedCharacters > 0;
         const evalRes = evaluateTypingBuffer(session.promptText, p.acceptedText);
         const metrics = calculateRaceMetrics({
           promptText: session.promptText,
@@ -892,13 +923,17 @@ export class RaceEngine {
           totalCorrectKeystrokes: p.totalCorrectKeystrokes,
           totalIncorrectKeystrokes: p.totalIncorrectKeystrokes,
           totalAttemptedKeystrokes: p.totalAttemptedKeystrokes,
-          elapsedMs: endedAt - session.startedAt,
+          elapsedMs: markTimedFinished ? timeLimitMs : endedAt - session.startedAt,
           isFinal: true,
         });
         p.netWpm = metrics.netWpm;
         p.grossWpm = metrics.grossWpm;
         p.accuracy = metrics.accuracy;
         p.progressPercent = metrics.progressPercent;
+        if (markTimedFinished) {
+          p.status = "finished";
+          p.finishedAt = session.startedAt + timeLimitMs;
+        }
       }
     }
 
@@ -919,6 +954,7 @@ export class RaceEngine {
         incorrectCharacters: p.incorrectCharacters,
         attemptedCharacters: p.attemptedCharacters,
       })),
+      session.testConfig.mode,
     );
 
     const completedPayload: RaceCompletedPayload = {
@@ -928,6 +964,7 @@ export class RaceEngine {
       sequence: session.sequence,
       difficulty: session.difficulty,
       textOptions: session.textOptions,
+      testConfig: session.testConfig,
       startedAt,
       endedAt,
       results,
@@ -955,6 +992,7 @@ export class RaceEngine {
                   roomId: session.roomId,
                   roomCode: session.roomCode,
                   difficulty: session.difficulty,
+                  testConfig: session.testConfig,
                   userId: r.userId,
                   username: r.displayName,
                   color: r.color,
@@ -1013,6 +1051,7 @@ export class RaceEngine {
         hostUserId: baseSnapshot.hostUserId,
         difficulty: baseSnapshot.difficulty,
         textOptions: baseSnapshot.textOptions,
+        testConfig: baseSnapshot.testConfig,
         status: "COMPLETED",
         version: baseSnapshot.version,
         members: baseSnapshot.members,
@@ -1078,6 +1117,7 @@ export class RaceEngine {
       hostUserId: snapshot.hostUserId,
       difficulty: snapshot.difficulty,
       textOptions: snapshot.textOptions,
+      testConfig: snapshot.testConfig,
       status: snapshot.status,
       version: snapshot.version,
       members: snapshot.members,

@@ -11,11 +11,13 @@ import {
   type MemberRole,
   type RaceInputAck,
   type RoomSnapshot,
+  type TestConfig,
   type TextOptions,
 } from "@neontype/shared";
 import { ProtectedShell } from "@/components/ProtectedShell";
 import { useAuth } from "@/components/AuthProvider";
 import { RaceView } from "@/components/RaceView";
+import { TestConfigBadge, TestConfigSelector } from "@/components/TestConfigSelector";
 import { TextOptionsSummary, TextOptionsToggles } from "@/components/TextOptionsToggles";
 import { ApiError, apiFetch } from "@/lib/api";
 import { createRoomSocket, type NeonTypeSocket } from "@/lib/socket";
@@ -202,6 +204,7 @@ function RoomWorkspace() {
               hostUserId: payload.hostUserId,
               difficulty: payload.difficulty,
               textOptions: payload.textOptions ?? prev.textOptions,
+              testConfig: payload.testConfig ?? prev.testConfig,
               status: payload.status,
               version: payload.version ?? prev.version,
               members: payload.members,
@@ -246,6 +249,7 @@ function RoomWorkspace() {
             promptText: "",
             promptCharacterCount: 0,
             difficulty: payload.difficulty,
+            testConfig: payload.testConfig,
             countdownStartedAt: payload.countdownStartedAt,
             countdownEndsAt: payload.countdownEndsAt,
             startedAt: null,
@@ -276,6 +280,7 @@ function RoomWorkspace() {
             promptText: payload.promptText,
             promptCharacterCount: payload.promptCharacterCount,
             difficulty: payload.difficulty,
+            testConfig: payload.testConfig,
             countdownStartedAt: prev.activeRace?.countdownStartedAt ?? null,
             countdownEndsAt: prev.activeRace?.countdownEndsAt ?? null,
             startedAt: payload.startedAt,
@@ -428,6 +433,18 @@ function RoomWorkspace() {
     socketRef.current.emit(
       "room:text_options",
       { roomId: snapshot.roomId, textOptions },
+      (ack) => {
+        if (!ack.ok) setActionError(ack.message);
+      },
+    );
+  };
+
+  const handleChangeTestConfig = (testConfig: TestConfig) => {
+    if (!snapshot || !socketRef.current) return;
+    setActionError(null);
+    socketRef.current.emit(
+      "room:test_config",
+      { roomId: snapshot.roomId, testConfig },
       (ack) => {
         if (!ack.ok) setActionError(ack.message);
       },
@@ -636,6 +653,7 @@ function RoomWorkspace() {
             <span className="rounded-sm border border-border bg-surface-raised px-2 py-0.5 font-mono text-xs text-text-primary">
               {snapshot.difficulty}
             </span>
+            <TestConfigBadge config={snapshot.testConfig} />
             <TextOptionsSummary options={snapshot.textOptions} />
             <span className="rounded-sm border border-border bg-surface-raised px-2 py-0.5 font-mono text-xs text-text-secondary">
               {players.length} / {snapshot.maxPlayers} PLAYERS
@@ -864,6 +882,19 @@ function RoomWorkspace() {
 
                     <div>
                       <span className="block font-mono text-xs uppercase text-text-muted">
+                        Test Mode &amp; Limit (Host)
+                      </span>
+                      <div className="mt-2">
+                        <TestConfigSelector
+                          value={snapshot.testConfig}
+                          onChange={handleChangeTestConfig}
+                          disabled={!channelJoined || connectionState !== "connected"}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block font-mono text-xs uppercase text-text-muted">
                         Word Modifiers (Host)
                       </span>
                       <div className="mt-2">
@@ -893,14 +924,24 @@ function RoomWorkspace() {
                   </>
                 )}
                 {!isHost && (
-                  <div>
-                    <span className="block font-mono text-xs uppercase text-text-muted">
-                      Word Modifiers
-                    </span>
-                    <div className="mt-2">
-                      <TextOptionsToggles value={snapshot.textOptions} readOnly />
+                  <>
+                    <div>
+                      <span className="block font-mono text-xs uppercase text-text-muted">
+                        Test Mode &amp; Limit
+                      </span>
+                      <div className="mt-2">
+                        <TestConfigSelector value={snapshot.testConfig} readOnly />
+                      </div>
                     </div>
-                  </div>
+                    <div>
+                      <span className="block font-mono text-xs uppercase text-text-muted">
+                        Word Modifiers
+                      </span>
+                      <div className="mt-2">
+                        <TextOptionsToggles value={snapshot.textOptions} readOnly />
+                      </div>
+                    </div>
+                  </>
                 )}
               </div>
 

@@ -1,10 +1,58 @@
-import type { Difficulty, TextOptions } from "./types";
+import type {
+  Difficulty,
+  TestConfig,
+  TestMode,
+  TextOptions,
+  TimeLimitSeconds,
+  WordCountTarget,
+} from "./types";
 
 export const DEFAULT_TEXT_OPTIONS: TextOptions = {
   punctuation: true,
   capitals: true,
   numbers: false,
 };
+
+export const DEFAULT_TEST_CONFIG: TestConfig = {
+  mode: "WORDS",
+  timeLimitSeconds: 30,
+  wordCount: 25,
+};
+
+export function normalizeTestConfig(input?: Partial<TestConfig> | null): TestConfig {
+  const mode: TestMode = input?.mode === "TIME" ? "TIME" : "WORDS";
+  const timeLimitSeconds: TimeLimitSeconds =
+    input?.timeLimitSeconds === 15 ||
+    input?.timeLimitSeconds === 30 ||
+    input?.timeLimitSeconds === 60
+      ? input.timeLimitSeconds
+      : DEFAULT_TEST_CONFIG.timeLimitSeconds;
+  const wordCount: WordCountTarget =
+    input?.wordCount === 10 ||
+    input?.wordCount === 25 ||
+    input?.wordCount === 50 ||
+    input?.wordCount === 100
+      ? input.wordCount
+      : DEFAULT_TEST_CONFIG.wordCount;
+  return { mode, timeLimitSeconds, wordCount };
+}
+
+export function getTimeModeWordBuffer(seconds: TimeLimitSeconds): number {
+  if (seconds === 15) return 90;
+  if (seconds === 30) return 160;
+  return 300;
+}
+
+export function getTargetWordCount(config: TestConfig): number {
+  return config.mode === "WORDS"
+    ? config.wordCount
+    : getTimeModeWordBuffer(config.timeLimitSeconds);
+}
+
+export function formatTestConfigLabel(config?: TestConfig): string {
+  if (!config) return "25W";
+  return config.mode === "TIME" ? `${config.timeLimitSeconds}s` : `${config.wordCount}W`;
+}
 
 export function getDefaultTextOptions(difficulty: Difficulty): TextOptions {
   return {
@@ -104,6 +152,11 @@ function stripNumbersCleanly(text: string): string {
     .replace(/\bNode #\d+\b/g, "Primary Node")
     .replace(/\bTiebreaker #\d+\b/g, "the final tiebreaker")
     .replace(/\bRFC-\d+\b/g, "the WebSocket RFC")
+    .replace(/\bHTTP\/\d+(?:\.\d+)?\b/gi, "legacy HTTP")
+    .replace(/\bv\d+(?:\.\d+)*\b/gi, "latest")
+    .replace(/\b\d+x\b/gi, "many-fold")
+    .replace(/#[0-9a-f]*\d[0-9a-f]{3,}\b/gi, "latest")
+    .replace(/\bP-\d+\b/g, "Priority High")
     .replace(/\bTLS \d+(?:\.\d+)*\b/g, "modern TLS")
     .replace(/\bQ\d\b/g, "Quarterly")
     .replace(/\b\d+-byte\b/gi, "compact")
@@ -116,6 +169,8 @@ function stripNumbersCleanly(text: string): string {
     .replace(/\b100%\b/g, "full")
     .replace(/\b\d+(?:\.\d+)?%\b/g, "near-full")
     .replace(/\b\d+(?:\.\d+)?ms\b/g, "threshold")
+    .replace(/\b\d+(?:\.\d+)?s\b/g, "timed")
+    .replace(/\b\d+\.\d+\b/g, "steady")
     .replace(/\b\d+(?=-player\b)/gi, (n) => smallNumberToWord(n))
     .replace(/#\d+\b/g, "extra")
     .replace(/\(C\/\d+\)/g, "(C/five)")
@@ -243,4 +298,124 @@ export function formatPromptText(
   }
 
   return out.replace(/\s+/g, " ").trim();
+}
+
+function finalizeTokenSlicePunctuation(words: string[], punctuation: boolean): string[] {
+  if (!punctuation || words.length === 0) {
+    return words;
+  }
+
+  const out = [...words];
+  // Remove unmatched opening/closing quotes or parentheses created by word slicing
+  const joined = out.join(" ");
+  const quoteCount = (joined.match(/"/g) ?? []).length;
+  if (quoteCount % 2 === 1) {
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (out[i]!.includes('"')) {
+        const cleaned = out[i]!.replace(/"/g, "");
+        if (cleaned.length > 0) {
+          out[i] = cleaned;
+        }
+        break;
+      }
+    }
+  }
+
+  const lastIdx = out.length - 1;
+  let lastWord = out[lastIdx]!;
+  if (/[,;:]$/.test(lastWord)) {
+    lastWord = lastWord.replace(/[,;:]+$/, ".");
+  }
+  const combinedCheck = [...out.slice(0, lastIdx), lastWord].join(" ");
+  if (!/[^A-Za-z0-9 ]/.test(combinedCheck) && !/[.!?]$/.test(lastWord)) {
+    lastWord = `${lastWord}.`;
+  }
+  out[lastIdx] = lastWord;
+  return out;
+}
+
+/**
+ * Formats and slices/stitches one or more database passages to satisfy the configured
+ * WORDS count (10/25/50/100) or TIME buffer (15s/30s/60s) and text modifiers cleanly.
+ */
+export function buildConfiguredPromptText(
+  passages: readonly string[],
+  options: TextOptions,
+  configInput?: Partial<TestConfig> | null,
+  seed: string | number = "typr",
+): string {
+  const config = normalizeTestConfig(configInput);
+  const targetWords = getTargetWordCount(config);
+  const pool =
+    passages.length > 0
+      ? passages
+      : [
+          "steady finger rhythm across every familiar key helps build lasting typing accuracy and calm speed over time",
+        ];
+
+  const tokens: string[] = [];
+  let chunkIndex = 0;
+  // Cap iterations defensively in case a caller passes near-empty strings
+  while (tokens.length < targetWords && chunkIndex < targetWords + pool.length * 4) {
+    const raw = pool[chunkIndex % pool.length]!;
+    const formatted = formatPromptText(raw, options, `${seed}:${chunkIndex}`);
+    if (formatted.length > 0) {
+      for (const word of formatted.split(/\s+/)) {
+        if (word.length > 0) {
+          tokens.push(word);
+        }
+      }
+    }
+    chunkIndex += 1;
+  }
+
+  let words = tokens.slice(0, targetWords);
+
+  if (options.numbers && !words.some((w) => /\d/.test(w))) {
+    let swapped = false;
+    for (let i = 0; i < words.length; i++) {
+      const lower = words[i]!.toLowerCase();
+      const mapped = WORD_TO_DIGIT_MAP[lower];
+      if (mapped) {
+        words[i] = mapped;
+        swapped = true;
+        break;
+      }
+    }
+    if (!swapped && words.length > 0) {
+      const h = hashSeed(`${seed}:num`);
+      const numVal = INJECTED_NUMBER_POOL[h % INJECTED_NUMBER_POOL.length]!;
+      if (words.length === 1) {
+        words[0] = numVal;
+      } else {
+        const slot = Math.min(words.length - 1, Math.max(1, Math.floor(words.length / 2)));
+        words.splice(slot, 0, numVal);
+        words = words.slice(0, targetWords);
+      }
+    }
+  }
+
+  words = finalizeTokenSlicePunctuation(words, options.punctuation);
+
+  let result = words.join(" ").replace(/\s+/g, " ").trim();
+  if (!options.capitals) {
+    result = result.toLowerCase();
+  } else if (!/[A-Z]/.test(result)) {
+    result = result.replace(/[a-z]/, (c) => c.toUpperCase());
+  }
+
+  if (config.mode === "TIME") {
+    while (result.length > 3600 && words.length > 30) {
+      words.pop();
+      words = finalizeTokenSlicePunctuation(words, options.punctuation);
+      result = words.join(" ").replace(/\s+/g, " ").trim();
+      if (!options.capitals) {
+        result = result.toLowerCase();
+      } else if (!/[A-Z]/.test(result)) {
+        result = result.replace(/[a-z]/, (c) => c.toUpperCase());
+      }
+    }
+  }
+
+  return result;
 }

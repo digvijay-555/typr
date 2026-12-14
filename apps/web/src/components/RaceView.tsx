@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { AlertTriangle, CheckCircle2, Eye, RotateCcw, Trophy } from "lucide-react";
 import { PassageDisplay } from "@/components/PassageDisplay";
+import { TestConfigBadge } from "@/components/TestConfigSelector";
+import { TextOptionsSummary } from "@/components/TextOptionsToggles";
 import {
   GAME_CONFIG,
   evaluateTypingBuffer,
@@ -103,12 +105,20 @@ export function RaceView({
   }, [snapshot.status, currentUserRole, isFinished]);
 
   const serverNow = nowMs + serverOffsetMs;
+  const activeTestConfig = activeRace?.testConfig ?? snapshot.testConfig;
+  const isTimeMode = activeTestConfig.mode === "TIME";
 
   const countdownRemainingSec = useMemo(() => {
     if (!activeRace?.countdownEndsAt) return GAME_CONFIG.countdownSeconds;
     const msLeft = Math.max(0, activeRace.countdownEndsAt - serverNow);
     return Math.ceil(msLeft / 1000);
   }, [activeRace?.countdownEndsAt, serverNow]);
+
+  const remainingRaceMs = useMemo(() => {
+    if (!isTimeMode || !activeRace?.endsAt) return 0;
+    if (currentUserRole === "PLAYER" && isFinished) return 0;
+    return Math.max(0, activeRace.endsAt - serverNow);
+  }, [isTimeMode, activeRace?.endsAt, currentUserRole, isFinished, serverNow]);
 
   const elapsedRaceMs = useMemo(() => {
     if (!activeRace?.startedAt) return 0;
@@ -131,10 +141,19 @@ export function RaceView({
     serverNow,
   ]);
 
-  // Sort live standings cleanly: finished first (earliest finishedAt), then highest progress, then WPM
+  // Sort live standings cleanly: TIME mode sorts by live Net WPM & accuracy; WORDS mode sorts by finish then progress
   const sortedPlayers = useMemo(() => {
     if (!activeRace) return [];
     return [...activeRace.players].sort((a, b) => {
+      if (isTimeMode) {
+        if (a.status === "disconnected" && b.status !== "disconnected") return 1;
+        if (a.status !== "disconnected" && b.status === "disconnected") return -1;
+        if (b.wpm !== a.wpm) return b.wpm - a.wpm;
+        if (b.correctCharacters !== a.correctCharacters) {
+          return b.correctCharacters - a.correctCharacters;
+        }
+        return b.accuracy - a.accuracy;
+      }
       const aFin = a.finishedAt !== null;
       const bFin = b.finishedAt !== null;
       if (aFin && !bFin) return -1;
@@ -143,7 +162,12 @@ export function RaceView({
       if (b.progressPercent !== a.progressPercent) return b.progressPercent - a.progressPercent;
       return b.wpm - a.wpm;
     });
-  }, [activeRace]);
+  }, [activeRace, isTimeMode]);
+
+  const promptWordCount = useMemo(() => {
+    if (!activeRace?.promptText) return 0;
+    return activeRace.promptText.trim().split(/\s+/).filter(Boolean).length;
+  }, [activeRace?.promptText]);
 
   const localEval = useMemo(() => {
     if (!activeRace?.promptText) return null;
@@ -215,9 +239,13 @@ export function RaceView({
             <div className="flex items-center gap-3">
               <Trophy className="h-6 w-6 text-neon-yellow" aria-hidden="true" />
               <div>
-                <p className="font-mono text-xs uppercase tracking-wider text-neon-cyan">
-                  RACE COMPLETED · {completedRace.difficulty}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-mono text-xs uppercase tracking-wider text-neon-cyan">
+                    RACE COMPLETED · {completedRace.difficulty}
+                  </p>
+                  <TestConfigBadge config={completedRace.testConfig} />
+                  <TextOptionsSummary options={completedRace.textOptions} />
+                </div>
                 <h2 className="mt-0.5 text-xl font-semibold text-text-primary">
                   {winner
                     ? `Winner: ${winner.displayName} (${Math.round(winner.netWpm)} WPM)`
@@ -340,8 +368,11 @@ export function RaceView({
             </tbody>
           </table>
           <div className="border-t border-border bg-surface-raised px-4 py-2.5 font-mono text-[11px] text-text-muted">
-            Scoring: Net WPM = max(0, Gross WPM − unfixed errors / 5 / minutes) · Accuracy =
-            correct keystrokes / attempted keystrokes · First verified completion wins.
+            Scoring: Net WPM counts verified correct words only (mistyped words excluded) ·
+            Accuracy = correct keystrokes / attempted keystrokes ·{" "}
+            {completedRace.testConfig?.mode === "TIME"
+              ? "Timed mode: highest Net WPM wins."
+              : "Words mode: first verified completion wins."}
           </div>
         </section>
       </div>
@@ -416,10 +447,15 @@ export function RaceView({
 
       {/* Typing Passage Panel (Dominant Visual Focus) */}
       <section className="rounded-md border border-border bg-surface p-6">
-        <div className="flex items-center justify-between border-b border-border pb-3">
-          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
-            THE PASSAGE ({activeRace.promptCharacterCount} CHARS)
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
+              THE PASSAGE (
+              {promptWordCount > 0 ? `${promptWordCount} WORDS · ` : ""}
+              {activeRace.promptCharacterCount} CHARS)
+            </span>
+            <TestConfigBadge config={activeTestConfig} />
+          </div>
           <span
             data-testid="race-timer-header"
             className={`font-mono text-xs ${isFinished ? "text-success" : "text-neon-cyan"}`}
@@ -427,7 +463,9 @@ export function RaceView({
             {snapshot.status === "RUNNING"
               ? isFinished
                 ? `FINISHED IN ${formatDurationMs(elapsedRaceMs)}`
-                : `ELAPSED ${formatDurationMs(elapsedRaceMs)}`
+                : isTimeMode
+                  ? `TIME LEFT ${formatDurationMs(remainingRaceMs)}`
+                  : `ELAPSED ${formatDurationMs(elapsedRaceMs)}`
               : "STANDBY"}
           </span>
         </div>
@@ -534,7 +572,7 @@ export function RaceView({
           </div>
           <div className="rounded-sm border border-border bg-surface p-4">
             <div className="font-mono text-[11px] text-text-muted">
-              {isFinished ? "FINISH TIME" : "ELAPSED"}
+              {isFinished ? "FINISH TIME" : isTimeMode ? "TIME LEFT" : "ELAPSED"}
             </div>
             <div
               data-testid="race-timer-value"
@@ -542,7 +580,9 @@ export function RaceView({
                 isFinished ? "text-success" : "text-text-primary"
               }`}
             >
-              {formatDurationMs(elapsedRaceMs)}
+              {formatDurationMs(
+                isFinished ? elapsedRaceMs : isTimeMode ? remainingRaceMs : elapsedRaceMs,
+              )}
             </div>
           </div>
         </section>

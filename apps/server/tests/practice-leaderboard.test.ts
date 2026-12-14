@@ -8,6 +8,7 @@ import type { Db, MongoClient } from "mongodb";
 import type {
   ClientToServerEvents,
   GlobalLeaderboardResponse,
+  PracticeCompletedPayload,
   PracticeInputAck,
   PracticeStartResponse,
   RoomSnapshot,
@@ -81,14 +82,10 @@ describe("Single Player mode, anti-cheat validation, and Global Leaderboard", ()
       }
     }
     if (redis) {
-      await redis
-        .del(
-          "neontype:leaderboard:ALL",
-          "neontype:leaderboard:EASY",
-          "neontype:leaderboard:MEDIUM",
-          "neontype:leaderboard:HARD",
-        )
-        .catch(() => undefined);
+      const keys = await redis.keys("neontype:leaderboard:*").catch(() => []);
+      if (keys.length > 0) {
+        await redis.del(...keys).catch(() => undefined);
+      }
       await redis.quit();
     }
     if (mongoClient) await mongoClient.close();
@@ -504,6 +501,111 @@ describe("Single Player mode, anti-cheat validation, and Global Leaderboard", ()
     } finally {
       for (const s of openSockets) s.disconnect();
       await serverPlay.closeRealtime();
+    }
+  });
+
+  it("supports 10/25/50/100 word modes, server-authoritative TIME mode Solo timer, and mode-filtered leaderboards", async () => {
+    const serverTimed = createRealtimeServer({
+      env,
+      mongoDb: db,
+      redis,
+      practiceOptions: {
+        maxPlausibleSoloWpm: 10_000,
+        timedRunDurationMsOverride: 350,
+      },
+    });
+    await new Promise<void>((resolve) => serverTimed.httpServer.listen(0, resolve));
+    const timedUrl = `http://127.0.0.1:${(serverTimed.httpServer.address() as AddressInfo).port}`;
+
+    try {
+      const timedUser = await registerUser(serverTimed.app, "solotime");
+      const sock = await connectSocket(timedUrl, timedUser.cookieHeader);
+
+      // Verify WORDS mode returns exact word counts (10, 50, 100)
+      for (const wordCount of [10, 50, 100] as const) {
+        const res = await new Promise<
+          { ok: true; session: PracticeStartResponse } | { ok: false; message: string }
+        >((resolve) => {
+          sock.emit(
+            "practice:start",
+            {
+              difficulty: "MEDIUM",
+              testConfig: { mode: "WORDS", timeLimitSeconds: 30, wordCount },
+            },
+            (r) => resolve(r),
+          );
+        });
+        expect(res.ok).toBe(true);
+        if (!res.ok) throw new Error(res.message);
+        expect(res.session.promptText.split(/\s+/)).toHaveLength(wordCount);
+      }
+
+      // Start a 15s TIME mode run and wait for server-pushed practice:completed notification
+      const startTimed = await new Promise<
+        { ok: true; session: PracticeStartResponse } | { ok: false; message: string }
+      >((resolve) => {
+        sock.emit(
+          "practice:start",
+          {
+            difficulty: "EASY",
+            testConfig: { mode: "TIME", timeLimitSeconds: 15, wordCount: 25 },
+          },
+          (r) => resolve(r),
+        );
+      });
+      expect(startTimed.ok).toBe(true);
+      if (!startTimed.ok) throw new Error(startTimed.message);
+      expect(startTimed.session.promptText.split(/\s+/).length).toBeGreaterThanOrEqual(90);
+
+      const completedPromise = new Promise<PracticeCompletedPayload>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Timed solo completion timeout")), 5_000);
+        sock.once("practice:completed", (payload) => {
+          clearTimeout(timer);
+          resolve(payload);
+        });
+      });
+
+      const firstAck = await new Promise<PracticeInputAck>((resolve) => {
+        sock.emit(
+          "practice:input",
+          {
+            runId: startTimed.session.runId,
+            eventId: "t-solo-1",
+            clientSequence: 1,
+            input: startTimed.session.promptText.slice(0, 16),
+          },
+          (res) => resolve(res),
+        );
+      });
+      expect(firstAck.ok).toBe(true);
+      expect(firstAck.endsAt).not.toBeNull();
+
+      const completed = await completedPromise;
+      expect(completed.runId).toBe(startTimed.session.runId);
+      expect(completed.timedOut).toBe(true);
+      expect(completed.ack.ok).toBe(true);
+      expect(completed.ack.result?.testConfig?.mode).toBe("TIME");
+      expect(completed.ack.result?.testConfig?.timeLimitSeconds).toBe(15);
+      expect(completed.ack.result?.completionTimeMs).toBe(350);
+
+      const time15Board = await timedUser.agent.get("/api/leaderboard?difficulty=ALL&mode=TIME_15");
+      expect(time15Board.status).toBe(200);
+      expect(
+        (time15Board.body as GlobalLeaderboardResponse).entries.some(
+          (e) => e.userId === timedUser.id,
+        ),
+      ).toBe(true);
+
+      const words100Board = await timedUser.agent.get("/api/leaderboard?difficulty=ALL&mode=WORDS_100");
+      expect(words100Board.status).toBe(200);
+      expect(
+        (words100Board.body as GlobalLeaderboardResponse).entries.some(
+          (e) => e.userId === timedUser.id,
+        ),
+      ).toBe(false);
+    } finally {
+      for (const s of openSockets) s.disconnect();
+      await serverTimed.closeRealtime();
     }
   });
 });

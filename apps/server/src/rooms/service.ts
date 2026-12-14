@@ -3,11 +3,13 @@ import type { Db } from "mongodb";
 import {
   GAME_CONFIG,
   getDefaultTextOptions,
+  normalizeTestConfig,
   pickPlayerColor,
   type Difficulty,
   type MemberRole,
   type RoomMemberView,
   type RoomSnapshot,
+  type TestConfig,
   type TextOptions,
 } from "@neontype/shared";
 import { getCollections, type RoomDoc, type RoomMemberDoc } from "../db/mongo";
@@ -70,6 +72,7 @@ export class RoomService {
       hostUserId: room.hostUserId,
       difficulty: room.difficulty,
       textOptions: room.textOptions ?? getDefaultTextOptions(room.difficulty),
+      testConfig: normalizeTestConfig(room.testConfig),
       visibility: room.visibility,
       status: room.status,
       maxPlayers: GAME_CONFIG.maxPlayers,
@@ -103,11 +106,17 @@ export class RoomService {
 
   async createRoom(
     hostUser: { id: string; username: string },
-    input: { name?: string; difficulty: Difficulty; textOptions?: TextOptions },
+    input: {
+      name?: string;
+      difficulty: Difficulty;
+      textOptions?: TextOptions;
+      testConfig?: TestConfig;
+    },
   ): Promise<RoomSnapshot> {
     const { rooms } = getCollections(this.db);
     const roomName = input.name?.trim() || `${hostUser.username}'s Room`;
     const textOptions = input.textOptions ?? getDefaultTextOptions(input.difficulty);
+    const testConfig = normalizeTestConfig(input.testConfig);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + GAME_CONFIG.idleRoomExpiryMs);
 
@@ -120,6 +129,7 @@ export class RoomService {
         hostUserId: hostUser.id,
         difficulty: input.difficulty,
         textOptions,
+        testConfig,
         status: "WAITING",
         visibility: "PRIVATE",
         playerCount: 1,
@@ -575,10 +585,11 @@ export class RoomService {
     return this.buildSnapshot(updated);
   }
 
-  async setDifficulty(
+  private async updateWaitingRoomSetting(
     roomId: string,
     actorUserId: string,
-    difficulty: Difficulty,
+    fields: Partial<Pick<RoomDoc, "difficulty" | "textOptions" | "testConfig">>,
+    settingLabel: string,
   ): Promise<RoomSnapshot> {
     const { rooms } = getCollections(this.db);
     const found = await rooms.findOne({ _id: roomId });
@@ -588,13 +599,13 @@ export class RoomService {
 
     const room = await this.expireRoomIfNeeded(found);
     if (room.hostUserId !== actorUserId) {
-      throw new RoomError("HOST_ONLY", 403, "Only the room host can change difficulty.");
+      throw new RoomError("HOST_ONLY", 403, `Only the room host can update ${settingLabel}.`);
     }
     if (room.status !== "WAITING") {
       throw new RoomError(
         "INVALID_STATE",
         409,
-        "Difficulty can only be changed before the race starts.",
+        `${settingLabel} can only be changed before the race starts.`,
       );
     }
 
@@ -603,7 +614,7 @@ export class RoomService {
       { _id: roomId, hostUserId: actorUserId, status: "WAITING" },
       {
         $set: {
-          difficulty,
+          ...fields,
           updatedAt: now,
           expiresAt: new Date(now.getTime() + GAME_CONFIG.idleRoomExpiryMs),
         },
@@ -612,9 +623,17 @@ export class RoomService {
       { returnDocument: "after" },
     );
     if (!updated) {
-      throw new RoomError("INVALID_STATE", 409, "Difficulty cannot be updated right now.");
+      throw new RoomError("INVALID_STATE", 409, `${settingLabel} cannot be updated right now.`);
     }
     return this.buildSnapshot(updated);
+  }
+
+  async setDifficulty(
+    roomId: string,
+    actorUserId: string,
+    difficulty: Difficulty,
+  ): Promise<RoomSnapshot> {
+    return this.updateWaitingRoomSetting(roomId, actorUserId, { difficulty }, "difficulty");
   }
 
   async setTextOptions(
@@ -622,41 +641,20 @@ export class RoomService {
     actorUserId: string,
     textOptions: TextOptions,
   ): Promise<RoomSnapshot> {
-    const { rooms } = getCollections(this.db);
-    const found = await rooms.findOne({ _id: roomId });
-    if (!found) {
-      throw new RoomError("ROOM_NOT_FOUND", 404, "Room not found");
-    }
+    return this.updateWaitingRoomSetting(roomId, actorUserId, { textOptions }, "word options");
+  }
 
-    const room = await this.expireRoomIfNeeded(found);
-    if (room.hostUserId !== actorUserId) {
-      throw new RoomError("HOST_ONLY", 403, "Only the room host can update word options.");
-    }
-    if (room.status !== "WAITING") {
-      throw new RoomError(
-        "INVALID_STATE",
-        409,
-        "Word options can only be changed before the race starts.",
-      );
-    }
-
-    const now = new Date();
-    const updated = await rooms.findOneAndUpdate(
-      { _id: roomId, hostUserId: actorUserId, status: "WAITING" },
-      {
-        $set: {
-          textOptions,
-          updatedAt: now,
-          expiresAt: new Date(now.getTime() + GAME_CONFIG.idleRoomExpiryMs),
-        },
-        $inc: { version: 1 },
-      },
-      { returnDocument: "after" },
+  async setTestConfig(
+    roomId: string,
+    actorUserId: string,
+    testConfig: TestConfig,
+  ): Promise<RoomSnapshot> {
+    return this.updateWaitingRoomSetting(
+      roomId,
+      actorUserId,
+      { testConfig: normalizeTestConfig(testConfig) },
+      "test mode settings",
     );
-    if (!updated) {
-      throw new RoomError("INVALID_STATE", 409, "Word options cannot be updated right now.");
-    }
-    return this.buildSnapshot(updated);
   }
 
   async kickMember(

@@ -334,6 +334,42 @@ describe("rooms, atomic 10-player capacity, and Socket.IO + Redis lobby integrat
         numbers: true,
       });
 
+      const nonHostTestCfgAck = await new Promise<{ ok: boolean; code?: string }>((resolve) => {
+        playerSocket.emit(
+          "room:test_config",
+          {
+            roomId: room.roomId,
+            testConfig: { mode: "TIME", timeLimitSeconds: 15, wordCount: 50 },
+          },
+          (ack) => resolve(ack),
+        );
+      });
+      expect(nonHostTestCfgAck.ok).toBe(false);
+      expect(nonHostTestCfgAck.code).toBe("HOST_ONLY");
+
+      const testCfgPromise = waitForRoomUpdate(
+        specSocket,
+        (payload) =>
+          payload.testConfig?.mode === "TIME" && payload.testConfig?.timeLimitSeconds === 15,
+      );
+      const hostTestCfgAck = await new Promise<{ ok: boolean }>((resolve) => {
+        hostSocket.emit(
+          "room:test_config",
+          {
+            roomId: room.roomId,
+            testConfig: { mode: "TIME", timeLimitSeconds: 15, wordCount: 50 },
+          },
+          (ack) => resolve(ack),
+        );
+      });
+      expect(hostTestCfgAck.ok).toBe(true);
+      const testCfgUpdated = await testCfgPromise;
+      expect(testCfgUpdated.testConfig).toEqual({
+        mode: "TIME",
+        timeLimitSeconds: 15,
+        wordCount: 50,
+      });
+
       const hostTransferPromise = waitForRoomUpdate(
         playerSocket,
         (payload) => payload.hostUserId === player.id,
@@ -345,9 +381,9 @@ describe("rooms, atomic 10-player capacity, and Socket.IO + Redis lobby integrat
 
       const { prompts } = getCollections(db);
       const [easyCount, medCount, hardCount] = await Promise.all([
-        prompts.countDocuments({ difficulty: "EASY", isActive: true }),
-        prompts.countDocuments({ difficulty: "MEDIUM", isActive: true }),
-        prompts.countDocuments({ difficulty: "HARD", isActive: true }),
+        prompts.countDocuments({ difficulty: "EASY", isActive: true, wordCount: { $gte: 95 } }),
+        prompts.countDocuments({ difficulty: "MEDIUM", isActive: true, wordCount: { $gte: 95 } }),
+        prompts.countDocuments({ difficulty: "HARD", isActive: true, wordCount: { $gte: 95 } }),
       ]);
       expect(easyCount).toBeGreaterThanOrEqual(10);
       expect(medCount).toBeGreaterThanOrEqual(10);

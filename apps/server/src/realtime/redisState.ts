@@ -1,9 +1,11 @@
 import type Redis from "ioredis";
-import type {
-  Difficulty,
-  RaceCompletedPayload,
-  RacePlayerState,
-  RoomSnapshot,
+import {
+  normalizeTestConfig,
+  type Difficulty,
+  type RaceCompletedPayload,
+  type RacePlayerState,
+  type RoomSnapshot,
+  type TestConfig,
 } from "@neontype/shared";
 import { logger } from "../lib/logger";
 
@@ -12,6 +14,7 @@ export interface RedisRaceMeta {
   roomCode: string;
   raceId: string;
   difficulty: Difficulty;
+  testConfig?: TestConfig;
   promptId: string;
   promptText: string;
   status: "COUNTDOWN" | "RUNNING";
@@ -121,6 +124,7 @@ export class RedisRaceStore {
           promptText: meta.status === "RUNNING" ? meta.promptText : "",
           promptCharacterCount: meta.promptText.length,
           difficulty: meta.difficulty,
+          testConfig: normalizeTestConfig(meta.testConfig),
           countdownStartedAt: meta.countdownStartedAt,
           countdownEndsAt: meta.countdownEndsAt,
           startedAt: meta.startedAt,

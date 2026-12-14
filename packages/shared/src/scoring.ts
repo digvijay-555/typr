@@ -3,6 +3,7 @@ import type {
   DifficultyAnalyticsRow,
   RaceResultEntry,
   ResultStatus,
+  TestMode,
 } from "./types";
 
 export interface WordRange {
@@ -231,12 +232,19 @@ export function calculateRaceMetrics(params: {
 }
 
 /**
- * Deterministic race ranking per SPEC:
- * 1. Completed players rank above incomplete/disconnected players.
- * 2. Completed players rank by earliest server-recorded finish time.
- * 3. Incomplete players rank by verified correct progress, then accuracy, then server timestamp.
+ * Deterministic race ranking per SPEC & test mode:
+ * - WORDS mode:
+ *   1. Completed players rank above incomplete/disconnected players.
+ *   2. Completed players rank by earliest server-recorded finish time.
+ *   3. Incomplete players rank by verified correct progress, then accuracy, then server timestamp.
+ * - TIME mode:
+ *   1. Finished timed racers rank above incomplete/disconnected players.
+ *   2. Finished timed racers rank by highest verified Net WPM, then accuracy, then correct chars.
  */
-export function rankRacePlayers(players: RankablePlayer[]): RaceResultEntry[] {
+export function rankRacePlayers(
+  players: RankablePlayer[],
+  testMode: TestMode = "WORDS",
+): RaceResultEntry[] {
   const sorted = [...players].sort((a, b) => {
     const aFinished = a.finishedAt !== null;
     const bFinished = b.finishedAt !== null;
@@ -249,10 +257,31 @@ export function rankRacePlayers(players: RankablePlayer[]): RaceResultEntry[] {
       const bValid = b.correctCharacters > 0 || b.netWpm > 0;
       if (aValid && !bValid) return -1;
       if (!aValid && bValid) return 1;
+
+      if (testMode === "TIME") {
+        if (b.netWpm !== a.netWpm) return b.netWpm - a.netWpm;
+        if (b.accuracy !== a.accuracy) return b.accuracy - a.accuracy;
+        if (b.correctCharacters !== a.correctCharacters) {
+          return b.correctCharacters - a.correctCharacters;
+        }
+        const timeDiff = (a.finishedAt ?? 0) - (b.finishedAt ?? 0);
+        if (timeDiff !== 0) return timeDiff;
+        return a.userId.localeCompare(b.userId);
+      }
+
       const timeDiff = (a.finishedAt ?? 0) - (b.finishedAt ?? 0);
       if (timeDiff !== 0) return timeDiff;
       if (b.accuracy !== a.accuracy) return b.accuracy - a.accuracy;
       if (b.netWpm !== a.netWpm) return b.netWpm - a.netWpm;
+      return a.userId.localeCompare(b.userId);
+    }
+
+    if (testMode === "TIME") {
+      if (b.netWpm !== a.netWpm) return b.netWpm - a.netWpm;
+      if (b.correctCharacters !== a.correctCharacters) {
+        return b.correctCharacters - a.correctCharacters;
+      }
+      if (b.accuracy !== a.accuracy) return b.accuracy - a.accuracy;
       return a.userId.localeCompare(b.userId);
     }
 

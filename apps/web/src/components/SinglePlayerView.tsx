@@ -12,18 +12,22 @@ import {
 } from "react";
 import { AlertTriangle, Award, CheckCircle2, RefreshCw, Trophy } from "lucide-react";
 import {
+  DEFAULT_TEST_CONFIG,
   difficultySchema,
   evaluateTypingBuffer,
   getDefaultTextOptions,
+  testConfigSchema,
   textOptionsSchema,
   type ConnectionState,
   type Difficulty,
   type PracticeStartResponse,
   type SoloRunResult,
+  type TestConfig,
   type TextOptions,
 } from "@neontype/shared";
 import { useAuth } from "@/components/AuthProvider";
 import { PassageDisplay } from "@/components/PassageDisplay";
+import { TestConfigBadge, TestConfigSelector } from "@/components/TestConfigSelector";
 import { TextOptionsSummary, TextOptionsToggles } from "@/components/TextOptionsToggles";
 import { ApiError, apiFetch } from "@/lib/api";
 import { createRoomSocket, type NeonTypeSocket } from "@/lib/socket";
@@ -48,11 +52,13 @@ export function SinglePlayerView() {
   const { user } = useAuth();
   const [difficulty, setDifficulty] = useState<Difficulty>("MEDIUM");
   const [textOptions, setTextOptions] = useState<TextOptions>(() => getDefaultTextOptions("MEDIUM"));
+  const [testConfig, setTestConfig] = useState<TestConfig>(() => ({ ...DEFAULT_TEST_CONFIG }));
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [session, setSession] = useState<PracticeStartResponse | null>(null);
   const [typedText, setTypedText] = useState("");
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [endsAt, setEndsAt] = useState<number | null>(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [liveWpm, setLiveWpm] = useState(0);
@@ -72,6 +78,7 @@ export function SinglePlayerView() {
 
   const socketRef = useRef<NeonTypeSocket | null>(null);
   const clientSeqRef = useRef(0);
+  const activeRunIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const hasAutoStartedRef = useRef(false);
   const hasCustomModifiersRef = useRef(false);
@@ -81,7 +88,12 @@ export function SinglePlayerView() {
     : "typr:practice_settings";
 
   const persistSettings = useCallback(
-    (nextDiff: Difficulty, nextOpts: TextOptions, customModifiers: boolean) => {
+    (
+      nextDiff: Difficulty,
+      nextOpts: TextOptions,
+      customModifiers: boolean,
+      nextTestConfig: TestConfig,
+    ) => {
       try {
         window.localStorage.setItem(
           storageKey,
@@ -89,6 +101,7 @@ export function SinglePlayerView() {
             difficulty: nextDiff,
             textOptions: nextOpts,
             customModifiers,
+            testConfig: nextTestConfig,
           }),
         );
       } catch {
@@ -98,7 +111,7 @@ export function SinglePlayerView() {
     [storageKey],
   );
 
-  // Restore saved Single Player difficulty and word modifiers across page reloads and tab switches
+  // Restore saved Single Player difficulty, test mode/limit, and word modifiers across reloads
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(storageKey);
@@ -107,9 +120,11 @@ export function SinglePlayerView() {
           difficulty?: unknown;
           textOptions?: unknown;
           customModifiers?: unknown;
+          testConfig?: unknown;
         };
         const diffRes = difficultySchema.safeParse(parsed.difficulty);
         const optsRes = textOptionsSchema.safeParse(parsed.textOptions);
+        const testCfgRes = testConfigSchema.safeParse(parsed.testConfig);
         if (diffRes.success) {
           setDifficulty(diffRes.data);
           if (optsRes.success) {
@@ -121,6 +136,9 @@ export function SinglePlayerView() {
         } else if (optsRes.success) {
           setTextOptions(optsRes.data);
           hasCustomModifiersRef.current = true;
+        }
+        if (testCfgRes.success) {
+          setTestConfig(testCfgRes.data);
         }
       }
     } catch {
@@ -147,7 +165,12 @@ export function SinglePlayerView() {
   }, [loadSoloHistory]);
 
   const startNewRun = useCallback(
-    (targetDiff: Difficulty, targetOptions: TextOptions, currentSessionId?: string) => {
+    (
+      targetDiff: Difficulty,
+      targetOptions: TextOptions,
+      targetConfig: TestConfig,
+      currentSessionId?: string,
+    ) => {
       const sock = socketRef.current;
       if (!sock || !sock.connected) return;
       hasAutoStartedRef.current = true;
@@ -156,6 +179,7 @@ export function SinglePlayerView() {
         sock.emit("practice:abandon", { runId: currentSessionId });
       }
 
+      activeRunIdRef.current = null;
       setStarting(true);
       setSession(null);
       setError(null);
@@ -163,20 +187,26 @@ export function SinglePlayerView() {
       setResult(null);
       setTypedText("");
       setStartedAt(null);
+      setEndsAt(null);
       setLiveWpm(0);
       setLiveAccuracy(100);
       setLiveProgress(0);
       clientSeqRef.current = 0;
 
-      sock.emit("practice:start", { difficulty: targetDiff, textOptions: targetOptions }, (ack) => {
-        setStarting(false);
-        if (!ack.ok) {
-          setError(ack.message);
-          return;
-        }
-        setServerOffsetMs(ack.session.issuedAt - Date.now());
-        setSession(ack.session);
-      });
+      sock.emit(
+        "practice:start",
+        { difficulty: targetDiff, textOptions: targetOptions, testConfig: targetConfig },
+        (ack) => {
+          setStarting(false);
+          if (!ack.ok) {
+            setError(ack.message);
+            return;
+          }
+          activeRunIdRef.current = ack.session.runId;
+          setServerOffsetMs(ack.session.issuedAt - Date.now());
+          setSession(ack.session);
+        },
+      );
     },
     [],
   );
@@ -203,19 +233,35 @@ export function SinglePlayerView() {
       setConnectionState("disconnected");
     });
 
+    socket.on("practice:completed", (payload) => {
+      if (payload.runId !== activeRunIdRef.current) return;
+      setServerOffsetMs(payload.ack.serverTimestamp - Date.now());
+      if (!payload.ack.ok) {
+        if (payload.ack.error) setError(payload.ack.error);
+        return;
+      }
+      setLiveWpm(payload.ack.wpm);
+      setLiveAccuracy(payload.ack.accuracy);
+      setLiveProgress(payload.ack.progressPercent);
+      if (payload.ack.result) {
+        setResult(payload.ack.result);
+        void loadSoloHistory();
+      }
+    });
+
     return () => {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, []);
+  }, [loadSoloHistory]);
 
   // Automatically start initial Single Player run once saved settings are loaded and Socket.IO connects
   useEffect(() => {
     if (settingsLoaded && connectionState === "connected" && !hasAutoStartedRef.current) {
       hasAutoStartedRef.current = true;
-      startNewRun(difficulty, textOptions);
+      startNewRun(difficulty, textOptions, testConfig);
     }
-  }, [settingsLoaded, connectionState, difficulty, textOptions, startNewRun]);
+  }, [settingsLoaded, connectionState, difficulty, textOptions, testConfig, startNewRun]);
 
   // Timer ticks only while actively typing (after first keystroke and before completion)
   useEffect(() => {
@@ -228,16 +274,33 @@ export function SinglePlayerView() {
     return () => clearInterval(timer);
   }, [startedAt, result]);
 
+  const activeConfig = session?.testConfig ?? testConfig;
+  const isTimeMode = activeConfig.mode === "TIME";
+  const timeLimitMs = activeConfig.timeLimitSeconds * 1000;
+
   const elapsedMs = useMemo(() => {
     if (result) return result.completionTimeMs;
     if (!startedAt) return 0;
     return Math.max(0, nowMs + serverOffsetMs - startedAt);
   }, [result, startedAt, nowMs, serverOffsetMs]);
 
+  const remainingMs = useMemo(() => {
+    if (!isTimeMode) return 0;
+    if (result) return 0;
+    if (!startedAt) return timeLimitMs;
+    const targetEnd = endsAt ?? startedAt + timeLimitMs;
+    return Math.max(0, targetEnd - (nowMs + serverOffsetMs));
+  }, [isTimeMode, result, startedAt, timeLimitMs, endsAt, nowMs, serverOffsetMs]);
+
   const localEval = useMemo(() => {
     if (!session) return null;
     return evaluateTypingBuffer(session.promptText, typedText);
   }, [session, typedText]);
+
+  const promptWordCount = useMemo(() => {
+    if (!session?.promptText) return 0;
+    return session.promptText.trim().split(/\s+/).filter(Boolean).length;
+  }, [session?.promptText]);
 
   const handleSelectDifficulty = (nextDiff: Difficulty) => {
     const nextOptions = hasCustomModifiersRef.current
@@ -245,19 +308,25 @@ export function SinglePlayerView() {
       : getDefaultTextOptions(nextDiff);
     setDifficulty(nextDiff);
     setTextOptions(nextOptions);
-    persistSettings(nextDiff, nextOptions, hasCustomModifiersRef.current);
-    startNewRun(nextDiff, nextOptions, result ? undefined : session?.runId);
+    persistSettings(nextDiff, nextOptions, hasCustomModifiersRef.current, testConfig);
+    startNewRun(nextDiff, nextOptions, testConfig, result ? undefined : session?.runId);
   };
 
   const handleChangeTextOptions = (nextOptions: TextOptions) => {
     hasCustomModifiersRef.current = true;
     setTextOptions(nextOptions);
-    persistSettings(difficulty, nextOptions, true);
-    startNewRun(difficulty, nextOptions, result ? undefined : session?.runId);
+    persistSettings(difficulty, nextOptions, true, testConfig);
+    startNewRun(difficulty, nextOptions, testConfig, result ? undefined : session?.runId);
+  };
+
+  const handleChangeTestConfig = (nextConfig: TestConfig) => {
+    setTestConfig(nextConfig);
+    persistSettings(difficulty, textOptions, hasCustomModifiersRef.current, nextConfig);
+    startNewRun(difficulty, textOptions, nextConfig, result ? undefined : session?.runId);
   };
 
   const handleReloadText = () => {
-    startNewRun(difficulty, textOptions, result ? undefined : session?.runId);
+    startNewRun(difficulty, textOptions, testConfig, result ? undefined : session?.runId);
   };
 
   const handleInputChange = (nextVal: string) => {
@@ -289,6 +358,9 @@ export function SinglePlayerView() {
         if (ack.startedAt !== null) {
           setStartedAt(ack.startedAt);
           setNowMs(Date.now());
+        }
+        if (ack.endsAt !== undefined && ack.endsAt !== null) {
+          setEndsAt(ack.endsAt);
         }
         setLiveWpm(ack.wpm);
         setLiveAccuracy(ack.accuracy);
@@ -343,7 +415,7 @@ export function SinglePlayerView() {
           </p>
         </div>
 
-        <div className="flex flex-col items-start gap-3 lg:items-end">
+        <div className="flex flex-col items-start gap-2.5 lg:items-end">
           <div className="flex flex-wrap items-center gap-2">
             {DIFFICULTIES.map((diff) => (
               <button
@@ -360,6 +432,11 @@ export function SinglePlayerView() {
               </button>
             ))}
           </div>
+          <TestConfigSelector
+            value={testConfig}
+            onChange={handleChangeTestConfig}
+            disabled={connectionState !== "connected" || starting}
+          />
           <TextOptionsToggles
             value={textOptions}
             onChange={handleChangeTextOptions}
@@ -389,6 +466,7 @@ export function SinglePlayerView() {
                   <span className="font-mono text-xs uppercase tracking-wider text-success">
                     VERIFIED SOLO RUN · {result.difficulty}
                   </span>
+                  <TestConfigBadge config={result.testConfig} />
                   <TextOptionsSummary options={result.textOptions} />
                   {result.isNewPersonalBest && (
                     <span className="inline-flex items-center gap-1 rounded-sm border border-neon-yellow/60 bg-neon-yellow/15 px-2 py-0.5 font-mono text-[11px] text-neon-yellow">
@@ -411,7 +489,7 @@ export function SinglePlayerView() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => startNewRun(difficulty, textOptions)}
+                onClick={() => startNewRun(difficulty, textOptions, testConfig)}
                 className="inline-flex items-center gap-2 rounded-sm border border-neon-cyan/70 bg-neon-cyan/15 px-4 py-2 text-sm font-semibold text-neon-cyan hover:bg-neon-cyan/25"
               >
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -434,8 +512,11 @@ export function SinglePlayerView() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
-              {session ? `PASSAGE (${session.promptCharacterCount} CHARS)` : "PREPARING PASSAGE…"}
+              {session
+                ? `PASSAGE (${promptWordCount} WORDS · ${session.promptCharacterCount} CHARS)`
+                : "PREPARING PASSAGE…"}
             </span>
+            <TestConfigBadge config={session?.testConfig ?? testConfig} />
             <TextOptionsSummary options={session?.textOptions ?? textOptions} />
           </div>
           <span
@@ -446,9 +527,13 @@ export function SinglePlayerView() {
           >
             {result
               ? `FINISHED IN ${formatDurationMs(result.completionTimeMs)}`
-              : startedAt
-                ? `ELAPSED ${formatDurationMs(elapsedMs)}`
-                : "TIMER STARTS ON FIRST KEYSTROKE"}
+              : isTimeMode
+                ? startedAt
+                  ? `TIME LEFT ${formatDurationMs(remainingMs)}`
+                  : `TIME LIMIT: ${activeConfig.timeLimitSeconds}s (STARTS ON FIRST KEYSTROKE)`
+                : startedAt
+                  ? `ELAPSED ${formatDurationMs(elapsedMs)}`
+                  : "TIMER STARTS ON FIRST KEYSTROKE"}
           </span>
         </div>
 
@@ -533,12 +618,21 @@ export function SinglePlayerView() {
         <div className="rounded-sm border border-border bg-surface p-4">
           <div className="font-mono text-[11px] text-text-muted">PROGRESS</div>
           <div className="mt-1 font-mono text-2xl font-bold text-neon-green">
-            {(result ? 100 : liveProgress).toFixed(0)}%
+            {(
+              result
+                ? 100
+                : isTimeMode
+                  ? startedAt
+                    ? Math.min(99, ((timeLimitMs - remainingMs) / Math.max(1, timeLimitMs)) * 100)
+                    : 0
+                  : liveProgress
+            ).toFixed(0)}
+            %
           </div>
         </div>
         <div className="rounded-sm border border-border bg-surface p-4">
           <div className="font-mono text-[11px] text-text-muted">
-            {result ? "FINISH TIME" : "ELAPSED"}
+            {result ? "FINISH TIME" : isTimeMode ? "TIME LEFT" : "ELAPSED"}
           </div>
           <div
             data-testid="practice-timer-value"
@@ -546,7 +640,9 @@ export function SinglePlayerView() {
               result ? "text-success" : "text-text-primary"
             }`}
           >
-            {formatDurationMs(elapsedMs)}
+            {formatDurationMs(
+              result ? result.completionTimeMs : isTimeMode ? remainingMs : elapsedMs,
+            )}
           </div>
         </div>
       </section>
@@ -608,6 +704,7 @@ export function SinglePlayerView() {
                       <td className="py-2 pr-4 text-text-primary">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span>{item.difficulty}</span>
+                          <TestConfigBadge config={item.testConfig} compact />
                           <TextOptionsSummary options={item.textOptions} />
                         </div>
                       </td>

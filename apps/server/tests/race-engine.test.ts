@@ -521,4 +521,138 @@ describe("live Socket.IO race engine (MongoDB + Redis)", () => {
       await closeRealtime();
     }
   });
+
+  it("runs TIME mode multiplayer race and ranks finishers by verified Net WPM on timer expiration", async () => {
+    const { app, httpServer, closeRealtime } = createRealtimeServer({
+      env,
+      mongoDb: db,
+      redis,
+      raceOptions: {
+        countdownMs: 100,
+        progressBroadcastIntervalMs: 50,
+        timedRaceDurationMsOverride: 450,
+      },
+    });
+    await new Promise<void>((resolve) => httpServer.listen(0, resolve));
+    const port = (httpServer.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const host = await registerUser(app, "tmh");
+      const p2 = await registerUser(app, "tmp");
+      const spec = await registerUser(app, "tms");
+
+      const createRes = await host.agent
+        .post("/api/rooms")
+        .set("x-csrf-token", host.csrfToken)
+        .send({
+          difficulty: "EASY",
+          testConfig: { mode: "TIME", timeLimitSeconds: 15, wordCount: 25 },
+        });
+      expect(createRes.status).toBe(201);
+      const room: RoomSnapshot = createRes.body.room;
+      createdRoomIds.push(room.roomId);
+      expect(room.testConfig.mode).toBe("TIME");
+
+      await p2.agent
+        .post(`/api/rooms/${room.roomCode}/join`)
+        .set("x-csrf-token", p2.csrfToken)
+        .send({ role: "PLAYER" });
+      await spec.agent
+        .post(`/api/rooms/${room.roomCode}/join`)
+        .set("x-csrf-token", spec.csrfToken)
+        .send({ role: "SPECTATOR" });
+
+      const hostSock = await connectSocket(baseUrl, host.cookieHeader);
+      const p2Sock = await connectSocket(baseUrl, p2.cookieHeader);
+      const specSock = await connectSocket(baseUrl, spec.cookieHeader);
+
+      await Promise.all([
+        new Promise<void>((r) => hostSock.emit("room:join", { roomCode: room.roomCode }, () => r())),
+        new Promise<void>((r) => p2Sock.emit("room:join", { roomCode: room.roomCode }, () => r())),
+        new Promise<void>((r) => specSock.emit("room:join", { roomCode: room.roomCode }, () => r())),
+      ]);
+      await Promise.all([
+        new Promise<void>((r) =>
+          hostSock.emit("room:ready", { roomId: room.roomId, ready: true }, () => r()),
+        ),
+        new Promise<void>((r) =>
+          p2Sock.emit("room:ready", { roomId: room.roomId, ready: true }, () => r()),
+        ),
+      ]);
+
+      const startedP = waitForEvent(hostSock, "race:started");
+      const completedHostP = waitForEvent(hostSock, "race:completed");
+      const completedSpecP = waitForEvent(specSock, "race:completed");
+
+      await new Promise<void>((r) =>
+        hostSock.emit("room:start", { roomId: room.roomId }, () => r()),
+      );
+      const started = await startedP;
+      expect(started.testConfig.mode).toBe("TIME");
+      expect(started.endsAt - started.startedAt).toBe(450);
+      expect(started.promptText.split(/\s+/).length).toBeGreaterThanOrEqual(90);
+
+      // Host types fewer chars accurately, P2 types more chars accurately -> P2 must win TIME race
+      const hostSlice = started.promptText.slice(0, 12);
+      const p2Slice = started.promptText.slice(0, 36);
+      await Promise.all([
+        new Promise<void>((r) =>
+          hostSock.emit(
+            "race:input",
+            {
+              roomId: room.roomId,
+              raceId: started.raceId,
+              eventId: "tm-h-1",
+              clientSequence: 1,
+              input: hostSlice,
+            },
+            () => r(),
+          ),
+        ),
+        (async () => {
+          await new Promise<void>((r) =>
+            p2Sock.emit(
+              "race:input",
+              {
+                roomId: room.roomId,
+                raceId: started.raceId,
+                eventId: "tm-p2-1",
+                clientSequence: 1,
+                input: p2Slice.slice(0, 18),
+              },
+              () => r(),
+            ),
+          );
+          await new Promise<void>((r) =>
+            p2Sock.emit(
+              "race:input",
+              {
+                roomId: room.roomId,
+                raceId: started.raceId,
+                eventId: "tm-p2-2",
+                clientSequence: 2,
+                input: p2Slice,
+              },
+              () => r(),
+            ),
+          );
+        })(),
+      ]);
+
+      const [completedHost, completedSpec] = await Promise.all([completedHostP, completedSpecP]);
+      expect(completedHost.results).toEqual(completedSpec.results);
+      expect(completedHost.testConfig?.mode).toBe("TIME");
+      expect(completedHost.results[0]?.userId).toBe(p2.id);
+      expect(completedHost.results[0]?.rank).toBe(1);
+      expect(completedHost.results[0]?.resultStatus).toBe("FINISHED");
+      expect(completedHost.results[0]?.completionTimeMs).toBe(450);
+      expect(completedHost.results[1]?.userId).toBe(host.id);
+      expect(completedHost.results[1]?.rank).toBe(2);
+      expect(completedHost.results[1]?.resultStatus).toBe("FINISHED");
+    } finally {
+      for (const s of openSockets) s.disconnect();
+      await closeRealtime();
+    }
+  });
 });

@@ -1,5 +1,29 @@
 export type Difficulty = "EASY" | "MEDIUM" | "HARD";
 
+export type TestMode = "WORDS" | "TIME";
+
+export const TIME_LIMIT_OPTIONS = [15, 30, 60] as const;
+export type TimeLimitSeconds = (typeof TIME_LIMIT_OPTIONS)[number];
+
+export const WORD_COUNT_OPTIONS = [10, 25, 50, 100] as const;
+export type WordCountTarget = (typeof WORD_COUNT_OPTIONS)[number];
+
+export interface TestConfig {
+  mode: TestMode;
+  timeLimitSeconds: TimeLimitSeconds;
+  wordCount: WordCountTarget;
+}
+
+export type LeaderboardModeFilter =
+  | "ALL"
+  | "TIME_15"
+  | "TIME_30"
+  | "TIME_60"
+  | "WORDS_10"
+  | "WORDS_25"
+  | "WORDS_50"
+  | "WORDS_100";
+
 export interface TextOptions {
   punctuation: boolean;
   capitals: boolean;
@@ -84,6 +108,7 @@ export interface RoomSnapshot {
   hostUserId: string;
   difficulty: Difficulty;
   textOptions: TextOptions;
+  testConfig: TestConfig;
   visibility: RoomVisibility;
   status: RoomStatus;
   maxPlayers: number;
@@ -98,6 +123,7 @@ export interface RoomSnapshot {
     promptText: string;
     promptCharacterCount: number;
     difficulty: Difficulty;
+    testConfig: TestConfig;
     countdownStartedAt: number | null;
     countdownEndsAt: number | null;
     startedAt: number | null;
@@ -123,6 +149,7 @@ export interface RaceCountdownPayload {
   raceId: string;
   sequence: number;
   difficulty: Difficulty;
+  testConfig: TestConfig;
   countdownStartedAt: number;
   countdownEndsAt: number;
   serverTimestamp: number;
@@ -133,6 +160,7 @@ export interface RaceStartedPayload {
   raceId: string;
   sequence: number;
   difficulty: Difficulty;
+  testConfig: TestConfig;
   promptText: string;
   promptCharacterCount: number;
   startedAt: number;
@@ -158,6 +186,7 @@ export interface RaceCompletedPayload {
   sequence: number;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   startedAt: number;
   endedAt: number;
   results: RaceResultEntry[];
@@ -193,6 +222,7 @@ export interface RaceHistoryEntry {
   raceId: string;
   roomCode: string;
   difficulty: Difficulty;
+  testConfig?: TestConfig;
   rank: number;
   totalPlayers: number;
   netWpm: number;
@@ -211,6 +241,7 @@ export interface SoloRunResult {
   displayName: string;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   netWpm: number;
   grossWpm: number;
   accuracy: number;
@@ -227,6 +258,7 @@ export interface PracticeStartResponse {
   runId: string;
   difficulty: Difficulty;
   textOptions: TextOptions;
+  testConfig: TestConfig;
   promptText: string;
   promptCharacterCount: number;
   issuedAt: number;
@@ -238,6 +270,7 @@ export interface PracticeInputAck {
   eventId: string;
   clientSequence: number;
   startedAt: number | null;
+  endsAt?: number | null;
   finishedAt: number | null;
   serverTimestamp: number;
   acceptedCharacters: number;
@@ -261,6 +294,7 @@ export interface GlobalLeaderboardEntry {
   displayName: string;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   netWpm: number;
   grossWpm: number;
   accuracy: number;
@@ -270,6 +304,7 @@ export interface GlobalLeaderboardEntry {
 
 export interface GlobalLeaderboardResponse {
   difficulty: LeaderboardDifficultyFilter;
+  modeFilter?: LeaderboardModeFilter;
   entries: GlobalLeaderboardEntry[];
   yourEntry: GlobalLeaderboardEntry | null;
   updatedAt: string;
@@ -288,6 +323,7 @@ export interface SoloAnalyticsDatapoint {
   runNumber: number;
   runId: string;
   difficulty: Difficulty;
+  testConfig?: TestConfig;
   netWpm: number;
   grossWpm: number;
   accuracy: number;
@@ -321,6 +357,7 @@ export interface MultiplayerAnalyticsDatapoint {
   raceId: string;
   roomCode: string;
   difficulty: Difficulty;
+  testConfig?: TestConfig;
   netWpm: number;
   grossWpm: number;
   accuracy: number;

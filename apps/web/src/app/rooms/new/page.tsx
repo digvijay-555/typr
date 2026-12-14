@@ -5,14 +5,17 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ArrowLeft } from "lucide-react";
 import {
+  DEFAULT_TEST_CONFIG,
   GAME_CONFIG,
   createRoomSchema,
   getDefaultTextOptions,
   type Difficulty,
   type RoomSnapshot,
+  type TestConfig,
   type TextOptions,
 } from "@neontype/shared";
 import { ProtectedShell } from "@/components/ProtectedShell";
+import { TestConfigSelector } from "@/components/TestConfigSelector";
 import { TextOptionsToggles } from "@/components/TextOptionsToggles";
 import { useAuth } from "@/components/AuthProvider";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -41,6 +44,7 @@ function CreateRoomContent() {
   const [name, setName] = useState("");
   const [difficulty, setDifficulty] = useState<Difficulty>("MEDIUM");
   const [textOptions, setTextOptions] = useState<TextOptions>(() => getDefaultTextOptions("MEDIUM"));
+  const [testConfig, setTestConfig] = useState<TestConfig>(() => ({ ...DEFAULT_TEST_CONFIG }));
   const [customModifiers, setCustomModifiers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +64,7 @@ function CreateRoomContent() {
       name: name.trim() ? name.trim() : undefined,
       difficulty,
       textOptions,
+      testConfig,
     };
     const parsed = createRoomSchema.safeParse(payload);
     if (!parsed.success) {
@@ -160,6 +165,19 @@ function CreateRoomContent() {
 
           <div>
             <span className="block text-xs font-medium uppercase tracking-wider text-text-secondary">
+              Test Mode &amp; Limit
+            </span>
+            <p className="mt-1 text-xs text-text-muted">
+              Choose word count targets (10, 25, 50, 100 words) or timed sprint durations (15s, 30s,
+              60s).
+            </p>
+            <div className="mt-2">
+              <TestConfigSelector value={testConfig} onChange={setTestConfig} size="md" />
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-medium uppercase tracking-wider text-text-secondary">
               Word Modifiers
             </span>
             <p className="mt-1 text-xs text-text-muted">
@@ -193,6 +211,14 @@ function CreateRoomContent() {
               <div>
                 <dt className="text-text-muted">SPECTATORS</dt>
                 <dd className="mt-0.5 text-success">ENABLED</dd>
+              </div>
+              <div>
+                <dt className="text-text-muted">TEST MODE</dt>
+                <dd className="mt-0.5 text-neon-cyan">
+                  {testConfig.mode === "TIME"
+                    ? `${testConfig.timeLimitSeconds}s TIME`
+                    : `${testConfig.wordCount} WORDS`}
+                </dd>
               </div>
               <div>
                 <dt className="text-text-muted">MODIFIERS</dt>

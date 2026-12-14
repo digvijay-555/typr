@@ -13,6 +13,7 @@ import type {
   RoomMemberView,
   RoomSnapshot,
   RoomStatus,
+  TestConfig,
   TextOptions,
 } from "./types";
 
@@ -46,6 +47,11 @@ export interface RoomTextOptionsPayload {
   textOptions: TextOptions;
 }
 
+export interface RoomTestConfigPayload {
+  roomId: string;
+  testConfig: TestConfig;
+}
+
 export interface RoomKickPayload {
   roomId: string;
   targetUserId: string;
@@ -74,6 +80,13 @@ export interface RaceRematchPayload {
 export interface PracticeStartPayload {
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
+}
+
+export interface PracticeCompletedPayload {
+  runId: string;
+  timedOut: boolean;
+  ack: PracticeInputAck;
 }
 
 export interface PracticeInputPayload {
@@ -106,6 +119,7 @@ export interface RoomUpdatedPayload {
   hostUserId: string;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   status: RoomStatus;
   version?: number;
   members: RoomMemberView[];
@@ -131,6 +145,7 @@ export interface ClientToServerEvents {
   "room:ready": (payload: RoomReadyPayload, ack?: (res: BasicAck) => void) => void;
   "room:difficulty": (payload: RoomDifficultyPayload, ack?: (res: BasicAck) => void) => void;
   "room:text_options": (payload: RoomTextOptionsPayload, ack?: (res: BasicAck) => void) => void;
+  "room:test_config": (payload: RoomTestConfigPayload, ack?: (res: BasicAck) => void) => void;
   "room:kick": (payload: RoomKickPayload, ack?: (res: BasicAck) => void) => void;
   "room:start": (payload: RoomStartPayload, ack?: (res: BasicAck) => void) => void;
   "race:input": (payload: RaceInputPayload, ack?: (res: RaceInputAck) => void) => void;
@@ -167,6 +182,7 @@ export interface ServerToClientEvents {
   "race:progress": (payload: RaceProgressPayload) => void;
   "race:player_finished": (payload: RacePlayerFinishedPayload) => void;
   "race:completed": (payload: RaceCompletedPayload) => void;
+  "practice:completed": (payload: PracticeCompletedPayload) => void;
   "room:error": (payload: SocketErrorPayload) => void;
   "connection:status": (payload: ConnectionStatusPayload) => void;
 }

@@ -11,6 +11,7 @@ import {
   roomLeavePayloadSchema,
   roomReadyPayloadSchema,
   roomStartPayloadSchema,
+  roomTestConfigPayloadSchema,
   roomTextOptionsPayloadSchema,
   type AuthUser,
   type BasicAck,
@@ -69,6 +70,10 @@ export function roomChannel(roomId: string): string {
   return `room:${roomId}`;
 }
 
+export function userChannel(userId: string): string {
+  return `user:${userId}`;
+}
+
 export class RealtimeGateway {
   // roomId -> (userId -> Set<socketId>)
   private readonly roomSockets = new Map<string, Map<string, Set<string>>>();
@@ -82,6 +87,9 @@ export class RealtimeGateway {
     private readonly redisStore?: RedisRaceStore,
     private readonly practiceService?: PracticeService,
   ) {
+    this.practiceService?.setTimedCompletedNotifier((userId, payload) => {
+      this.io.to(userChannel(userId)).emit("practice:completed", payload);
+    });
     this.registerAuthMiddleware();
     this.registerConnectionHandlers();
   }
@@ -143,6 +151,7 @@ export class RealtimeGateway {
       hostUserId: decorated.hostUserId,
       difficulty: decorated.difficulty,
       textOptions: decorated.textOptions,
+      testConfig: decorated.testConfig,
       status: decorated.status,
       version: decorated.version,
       members: decorated.members,
@@ -232,6 +241,7 @@ export class RealtimeGateway {
   private registerConnectionHandlers(): void {
     this.io.on("connection", (socket) => {
       const user = socket.data.user;
+      void socket.join(userChannel(user.id));
       serverMetrics.activeSocketConnections += 1;
       serverMetrics.totalSocketConnections += 1;
       logger.info(
@@ -318,6 +328,7 @@ export class RealtimeGateway {
             hostUserId: broadcastSnapshot.hostUserId,
             difficulty: broadcastSnapshot.difficulty,
             textOptions: broadcastSnapshot.textOptions,
+            testConfig: broadcastSnapshot.testConfig,
             status: broadcastSnapshot.status,
             version: broadcastSnapshot.version,
             members: broadcastSnapshot.members,
@@ -431,6 +442,37 @@ export class RealtimeGateway {
           }
           logger.error({ err, userId: user.id }, "room:text_options failed");
           this.sendErrorAck(ack, socket, "INTERNAL_ERROR", "Failed to update word options", parsed.data.roomId);
+        }
+      });
+
+      socket.on("room:test_config", async (rawPayload, ack) => {
+        const parsed = roomTestConfigPayloadSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          this.sendErrorAck(ack, socket, "VALIDATION_ERROR", "Invalid test mode configuration");
+          return;
+        }
+
+        try {
+          const snapshot = await this.roomService.setTestConfig(
+            parsed.data.roomId,
+            user.id,
+            parsed.data.testConfig,
+          );
+          this.emitRoomUpdated(snapshot);
+          ack?.({ ok: true });
+        } catch (err) {
+          if (err instanceof RoomError) {
+            this.sendErrorAck(ack, socket, err.code, err.message, parsed.data.roomId);
+            return;
+          }
+          logger.error({ err, userId: user.id }, "room:test_config failed");
+          this.sendErrorAck(
+            ack,
+            socket,
+            "INTERNAL_ERROR",
+            "Failed to update test mode configuration",
+            parsed.data.roomId,
+          );
         }
       });
 
@@ -637,6 +679,7 @@ export class RealtimeGateway {
             { id: user.id, username: user.username },
             parsed.data.difficulty,
             parsed.data.textOptions,
+            parsed.data.testConfig,
           );
           ack?.({ ok: true, session });
         } catch (err) {

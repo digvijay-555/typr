@@ -77,7 +77,15 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await specPage.click('button:has-text("Join as Spectator")');
       await expect(specPage.getByText(/joined as a Spectator/i)).toBeVisible();
 
-      // Host toggles Numbers ON in lobby -> Spectator observes update live
+      // Host toggles Numbers ON and switches Test Mode/Limit live in lobby -> Spectator observes updates
+      await hostPage.getByTestId("mode-time").click();
+      await hostPage.getByTestId("time-limit-15").click();
+      await expect(specPage.getByTestId("readonly-test-config")).toContainText("15s LIMIT");
+
+      await hostPage.getByTestId("mode-words").click();
+      await hostPage.getByTestId("word-count-25").click();
+      await expect(specPage.getByTestId("readonly-test-config")).toContainText("25 WORDS");
+
       await hostPage.getByTestId("toggle-numbers").click();
       await expect(hostPage.getByTestId("toggle-numbers")).toHaveAttribute("aria-pressed", "true");
       await expect(specPage.getByTestId("readonly-toggle-numbers")).toContainText("ON");
@@ -276,7 +284,9 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       const input = page.locator("#practice-typing-input");
       await expect(input).toBeEnabled();
 
-      // Enable Numbers and disable Punctuation + Capitals in Single Player mode
+      // Switch to 10 words + enable Numbers and disable Punctuation + Capitals in Single Player mode
+      await page.getByTestId("mode-words").click();
+      await page.getByTestId("word-count-10").click();
       await page.getByTestId("toggle-numbers").click();
       await expect(page.getByTestId("toggle-numbers")).toHaveAttribute("aria-pressed", "true");
       await page.getByTestId("toggle-punctuation").click();
@@ -291,16 +301,28 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
         return chars.join("");
       };
 
-      // Extract active passage and confirm modifiers applied (lowercase + digits, zero punctuation)
+      // Extract active passage and confirm modifiers + exact 10 words applied
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
+      expect((await readSoloPassage()).trim().split(/\s+/)).toHaveLength(10);
 
-      // Reload page and confirm Single Player settings stay persisted
+      // Verify TIME mode options (15s / 30s / 60s) load long timed passages and reset back to 10 words cleanly
+      await page.getByTestId("mode-time").click();
+      await page.getByTestId("time-limit-15").click();
+      await expect(page.getByTestId("practice-timer")).toContainText("TIME LIMIT: 15s");
+      await expect.poll(async () => (await readSoloPassage()).trim().split(/\s+/).length).toBeGreaterThanOrEqual(90);
+
+      await page.getByTestId("mode-words").click();
+      await page.getByTestId("word-count-10").click();
+
+      // Reload page and confirm Single Player settings (including 10 words & modifiers) stay persisted
       await page.reload();
       await expect(input).toBeEnabled();
+      await expect(page.getByTestId("word-count-10")).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("toggle-numbers")).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("toggle-punctuation")).toHaveAttribute("aria-pressed", "false");
       await expect(page.getByTestId("toggle-capitals")).toHaveAttribute("aria-pressed", "false");
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
+      expect((await readSoloPassage()).trim().split(/\s+/)).toHaveLength(10);
 
       // Switch to another navigation tab and back to Home (Single Player) -> settings still persist
       await page.click('a[href="/leaderboard"]');
@@ -357,6 +379,9 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(page.getByText(user.username).first()).toBeVisible();
       await page.click('button:has-text("Easy")');
       await expect(page.locator("table")).toContainText(user.username);
+      await page.getByTestId("leaderboard-mode-words_10").click();
+      await expect(page.locator("table")).toContainText(user.username);
+      await expect(page.locator("table")).toContainText("10W");
 
       await page.goto("/profile");
       await expect(page.getByTestId("solo-analytics-view")).toBeVisible();

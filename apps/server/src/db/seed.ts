@@ -7,7 +7,12 @@ import { closeMongo, connectMongo, ensureMongoIndexes, getCollections } from "./
 
 export async function seedPrompts(db: Db): Promise<number> {
   const { prompts } = getCollections(db);
-  await prompts.deleteMany({ text: { $regex: "play\\.neontype\\.dev" } });
+  await prompts.deleteMany({
+    $or: [
+      { text: { $regex: "play\\.neontype\\.dev" } },
+      { source: { $in: ["neontype-curated", "typr-curated"] } },
+    ],
+  });
   let inserted = 0;
 
   for (const item of CURATED_PROMPTS) {
@@ -16,15 +21,17 @@ export async function seedPrompts(db: Db): Promise<number> {
     const res = await prompts.updateOne(
       { text: item.text },
       {
-        $setOnInsert: {
-          _id: crypto.randomUUID(),
-          text: item.text,
+        $set: {
           difficulty: item.difficulty,
           language: "en",
           characterCount,
           wordCount,
           isActive: true,
           source: item.source,
+        },
+        $setOnInsert: {
+          _id: crypto.randomUUID(),
+          text: item.text,
           createdAt: new Date(),
         },
       },

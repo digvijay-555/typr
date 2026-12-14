@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { WordRange } from "@neontype/shared";
 
 interface PassageDisplayProps {
@@ -28,12 +29,21 @@ export function PassageDisplay({
   wrongWordRanges = [],
   onClick,
 }: PassageDisplayProps) {
+  const activeCharRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    if (!isFinished) {
+      activeCharRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [typedText.length, promptText, isFinished]);
+
   return (
     <div
       onClick={onClick}
-      className="mt-5 select-none rounded-sm border border-border bg-surface-raised p-5 font-mono text-lg leading-relaxed tracking-wide"
+      className="mt-5 max-h-60 overflow-y-auto select-none rounded-sm border border-border bg-surface-raised p-5 font-mono text-lg leading-relaxed tracking-wide"
     >
       {promptText.split("").map((char, idx) => {
+        const isCurrent = showProgressColors && idx === typedText.length && !isFinished;
         let className = "text-text-secondary";
         if (showProgressColors) {
           const inWrongWord = isInWrongWord(idx, wrongWordRanges);
@@ -47,7 +57,7 @@ export function PassageDisplay({
             } else {
               className = "text-neon-green";
             }
-          } else if (idx === typedText.length && !isFinished) {
+          } else if (isCurrent) {
             className =
               "border-b-2 border-neon-cyan bg-neon-cyan/15 text-text-primary";
           }
@@ -55,6 +65,7 @@ export function PassageDisplay({
         return (
           <span
             key={idx}
+            ref={isCurrent ? activeCharRef : undefined}
             data-wrong-word={
               showProgressColors && idx < typedText.length && isInWrongWord(idx, wrongWordRanges)
                 ? "true"

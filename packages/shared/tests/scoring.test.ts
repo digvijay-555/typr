@@ -178,4 +178,68 @@ describe("typing evaluation, scoring formulas, and deterministic ranking", () =>
     expect(ranked[3]?.resultStatus).toBe("DISCONNECTED");
     expect(ranked[3]?.completionTimeMs).toBeNull();
   });
+
+  it("ranks TIME mode races by highest Net WPM among finished racers", () => {
+    const ranked = rankRacePlayers(
+      [
+        {
+          userId: "u-slow",
+          displayName: "Steady",
+          color: "#00e5ff",
+          finishedAt: 16000,
+          startedAt: 1000,
+          lastUpdatedAt: 15500,
+          disconnectedForfeit: false,
+          progressPercent: 45,
+          netWpm: 62,
+          grossWpm: 64,
+          accuracy: 99,
+          correctCharacters: 78,
+          incorrectCharacters: 1,
+          attemptedCharacters: 79,
+        },
+        {
+          userId: "u-fast",
+          displayName: "Sprinter",
+          color: "#b6ff00",
+          finishedAt: 16000,
+          startedAt: 1000,
+          lastUpdatedAt: 15900,
+          disconnectedForfeit: false,
+          progressPercent: 72,
+          netWpm: 94,
+          grossWpm: 98,
+          accuracy: 96,
+          correctCharacters: 118,
+          incorrectCharacters: 4,
+          attemptedCharacters: 122,
+        },
+        {
+          userId: "u-dropped",
+          displayName: "Dropped",
+          color: "#ff3cac",
+          finishedAt: null,
+          startedAt: 1000,
+          lastUpdatedAt: 4000,
+          disconnectedForfeit: true,
+          progressPercent: 20,
+          netWpm: 110,
+          grossWpm: 110,
+          accuracy: 100,
+          correctCharacters: 25,
+          incorrectCharacters: 0,
+          attemptedCharacters: 25,
+        },
+      ],
+      "TIME",
+    );
+
+    expect(ranked.map((r) => r.userId)).toEqual(["u-fast", "u-slow", "u-dropped"]);
+    expect(ranked[0]?.rank).toBe(1);
+    expect(ranked[0]?.resultStatus).toBe("FINISHED");
+    expect(ranked[0]?.completionTimeMs).toBe(15000);
+    expect(ranked[1]?.rank).toBe(2);
+    expect(ranked[1]?.resultStatus).toBe("FINISHED");
+    expect(ranked[2]?.resultStatus).toBe("DISCONNECTED");
+  });
 });

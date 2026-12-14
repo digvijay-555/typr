@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { RaceHistoryEntry } from "@neontype/shared";
 import { ProtectedShell } from "@/components/ProtectedShell";
+import { TestConfigBadge } from "@/components/TestConfigSelector";
 import { ApiError, apiFetch } from "@/lib/api";
 
 function HistoryContent() {
@@ -71,7 +72,12 @@ function HistoryContent() {
                   <td className="px-4 py-3 text-text-secondary">
                     {new Date(row.createdAt).toLocaleString()}
                   </td>
-                  <td className="px-4 py-3 text-text-primary">{row.difficulty}</td>
+                  <td className="px-4 py-3 text-text-primary">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{row.difficulty}</span>
+                      <TestConfigBadge config={row.testConfig} compact />
+                    </div>
+                  </td>
                   <td className="px-4 py-3 text-text-secondary">{row.resultStatus}</td>
                   <td className="px-4 py-3 text-neon-cyan">{Math.round(row.netWpm)}</td>
                   <td className="px-4 py-3 text-text-primary">{row.accuracy.toFixed(1)}%</td>

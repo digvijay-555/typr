@@ -6,6 +6,7 @@ import type {
   ResultStatus,
   RoomStatus,
   RoomVisibility,
+  TestConfig,
   TextOptions,
 } from "@neontype/shared";
 import { logger } from "../lib/logger";
@@ -56,6 +57,7 @@ export interface RoomDoc {
   hostUserId: string;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   status: RoomStatus;
   visibility: RoomVisibility;
   playerCount: number;
@@ -85,6 +87,7 @@ export interface RaceDoc {
   promptId: string;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   status: "COUNTDOWN" | "RUNNING" | "COMPLETED" | "ABORTED";
   countdownStartedAt: Date | null;
   startedAt: Date | null;
@@ -98,6 +101,7 @@ export interface RaceResultDoc {
   roomId: string;
   roomCode: string;
   difficulty: Difficulty;
+  testConfig?: TestConfig;
   userId: string;
   username: string;
   color: string;
@@ -121,6 +125,7 @@ export interface SoloRunDoc {
   promptId: string;
   difficulty: Difficulty;
   textOptions?: TextOptions;
+  testConfig?: TestConfig;
   netWpm: number;
   grossWpm: number;
   accuracy: number;
