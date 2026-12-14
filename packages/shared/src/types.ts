@@ -274,3 +274,73 @@ export interface GlobalLeaderboardResponse {
   yourEntry: GlobalLeaderboardEntry | null;
   updatedAt: string;
 }
+
+export interface DifficultyAnalyticsRow {
+  difficulty: Difficulty;
+  count: number;
+  averageNetWpm: number;
+  bestNetWpm: number;
+  averageAccuracy: number;
+  bestTimeMs: number | null;
+}
+
+export interface SoloAnalyticsDatapoint {
+  runNumber: number;
+  runId: string;
+  difficulty: Difficulty;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+  completionTimeMs: number;
+  createdAt: string;
+  isRecent: boolean;
+}
+
+export interface SoloProfileAnalytics {
+  totalRuns: number;
+  bestNetWpm: number;
+  averageNetWpm: number;
+  averageGrossWpm: number;
+  averageAccuracy: number;
+  averageTimeMs: number;
+  totalCorrectCharacters: number;
+  totalIncorrectCharacters: number;
+  totalAttemptedCharacters: number;
+  totalTypingTimeMs: number;
+  recentAverageNetWpm: number;
+  recentAverageAccuracy: number;
+  bestWpmByDifficulty: Record<Difficulty, number | null>;
+  bestTimeByDifficulty: Record<Difficulty, number | null>;
+  difficultyBreakdown: DifficultyAnalyticsRow[];
+  recentRuns: SoloRunResult[];
+  datapoints: SoloAnalyticsDatapoint[];
+}
+
+export interface MultiplayerAnalyticsDatapoint {
+  raceNumber: number;
+  raceId: string;
+  roomCode: string;
+  difficulty: Difficulty;
+  netWpm: number;
+  grossWpm: number;
+  accuracy: number;
+  rank: number;
+  totalPlayers: number;
+  completionTimeMs: number | null;
+  resultStatus: ResultStatus;
+  createdAt: string;
+  isRecent: boolean;
+}
+
+export interface MultiplayerProfileAnalytics {
+  stats: LifetimeStats;
+  averageGrossWpm: number;
+  winRatePercent: number;
+  podiums: number;
+  finishedRaces: number;
+  totalCorrectCharacters: number;
+  totalIncorrectCharacters: number;
+  difficultyBreakdown: DifficultyAnalyticsRow[];
+  recentRaces: RaceHistoryEntry[];
+  datapoints: MultiplayerAnalyticsDatapoint[];
+}

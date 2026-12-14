@@ -3,6 +3,7 @@ import type Redis from "ioredis";
 import type { Db } from "mongodb";
 import {
   GAME_CONFIG,
+  buildDifficultyBreakdown,
   calculateRaceMetrics,
   computeKeystrokeDelta,
   evaluateTypingBuffer,
@@ -15,6 +16,8 @@ import {
   type PracticeInputAck,
   type PracticeInputPayload,
   type PracticeStartResponse,
+  type SoloAnalyticsDatapoint,
+  type SoloProfileAnalytics,
   type SoloRunResult,
   type TextOptions,
 } from "@neontype/shared";
@@ -586,24 +589,143 @@ export class PracticeService {
     }
 
     return {
-      items: recentDocs.map((doc) => ({
+      items: recentDocs.map((doc) => this.mapSoloRunDoc(doc)),
+      bestByDifficulty,
+    };
+  }
+
+  private mapSoloRunDoc(doc: SoloRunDoc): SoloRunResult {
+    return {
+      runId: doc._id,
+      userId: doc.userId,
+      displayName: doc.username,
+      difficulty: doc.difficulty,
+      textOptions: doc.textOptions,
+      netWpm: doc.netWpm,
+      grossWpm: doc.grossWpm,
+      accuracy: doc.accuracy,
+      correctCharacters: doc.correctCharacters,
+      incorrectCharacters: doc.incorrectCharacters,
+      attemptedCharacters: doc.attemptedCharacters,
+      completionTimeMs: doc.completionTimeMs,
+      isNewPersonalBest: false,
+      globalRank: null,
+      createdAt: doc.createdAt.toISOString(),
+    };
+  }
+
+  public async getUserSoloAnalytics(userId: string): Promise<SoloProfileAnalytics> {
+    const { soloRuns } = getCollections(this.db);
+    const docs = await soloRuns.find({ userId }).sort({ createdAt: 1 }).toArray();
+    const totalRuns = docs.length;
+
+    const bestWpmByDifficulty: Record<Difficulty, number | null> = {
+      EASY: null,
+      MEDIUM: null,
+      HARD: null,
+    };
+    const bestTimeByDifficulty: Record<Difficulty, number | null> = {
+      EASY: null,
+      MEDIUM: null,
+      HARD: null,
+    };
+
+    if (totalRuns === 0) {
+      return {
+        totalRuns: 0,
+        bestNetWpm: 0,
+        averageNetWpm: 0,
+        averageGrossWpm: 0,
+        averageAccuracy: 0,
+        averageTimeMs: 0,
+        totalCorrectCharacters: 0,
+        totalIncorrectCharacters: 0,
+        totalAttemptedCharacters: 0,
+        totalTypingTimeMs: 0,
+        recentAverageNetWpm: 0,
+        recentAverageAccuracy: 0,
+        bestWpmByDifficulty,
+        bestTimeByDifficulty,
+        difficultyBreakdown: buildDifficultyBreakdown([]),
+        recentRuns: [],
+        datapoints: [],
+      };
+    }
+
+    let bestNetWpm = 0;
+    let sumNetWpm = 0;
+    let sumGrossWpm = 0;
+    let sumAccuracy = 0;
+    let totalTypingTimeMs = 0;
+    let totalCorrectCharacters = 0;
+    let totalIncorrectCharacters = 0;
+    let totalAttemptedCharacters = 0;
+
+    for (const doc of docs) {
+      if (doc.netWpm > bestNetWpm) bestNetWpm = doc.netWpm;
+      sumNetWpm += doc.netWpm;
+      sumGrossWpm += doc.grossWpm;
+      sumAccuracy += doc.accuracy;
+      totalTypingTimeMs += doc.completionTimeMs;
+      totalCorrectCharacters += doc.correctCharacters;
+      totalIncorrectCharacters += doc.incorrectCharacters;
+      totalAttemptedCharacters += doc.attemptedCharacters;
+
+      const curBestWpm = bestWpmByDifficulty[doc.difficulty];
+      if (curBestWpm === null || doc.netWpm > curBestWpm) {
+        bestWpmByDifficulty[doc.difficulty] = Number(doc.netWpm.toFixed(2));
+      }
+      const curBestTime = bestTimeByDifficulty[doc.difficulty];
+      if (curBestTime === null || doc.completionTimeMs < curBestTime) {
+        bestTimeByDifficulty[doc.difficulty] = doc.completionTimeMs;
+      }
+    }
+
+    const recentSlice = docs.slice(-10);
+    const recentRuns = [...recentSlice].reverse().map((doc) => this.mapSoloRunDoc(doc));
+    const recentAverageNetWpm = Number(
+      (recentSlice.reduce((acc, d) => acc + d.netWpm, 0) / recentSlice.length).toFixed(2),
+    );
+    const recentAverageAccuracy = Number(
+      (recentSlice.reduce((acc, d) => acc + d.accuracy, 0) / recentSlice.length).toFixed(2),
+    );
+
+    const maxDatapoints = 500;
+    const dpOffset = Math.max(0, totalRuns - maxDatapoints);
+    const recentThreshold = Math.max(0, totalRuns - 10);
+    const datapoints: SoloAnalyticsDatapoint[] = docs.slice(dpOffset).map((doc, idx) => {
+      const runNumber = dpOffset + idx + 1;
+      return {
+        runNumber,
         runId: doc._id,
-        userId: doc.userId,
-        displayName: doc.username,
         difficulty: doc.difficulty,
-        textOptions: doc.textOptions,
         netWpm: doc.netWpm,
         grossWpm: doc.grossWpm,
         accuracy: doc.accuracy,
-        correctCharacters: doc.correctCharacters,
-        incorrectCharacters: doc.incorrectCharacters,
-        attemptedCharacters: doc.attemptedCharacters,
         completionTimeMs: doc.completionTimeMs,
-        isNewPersonalBest: false,
-        globalRank: null,
         createdAt: doc.createdAt.toISOString(),
-      })),
-      bestByDifficulty,
+        isRecent: runNumber > recentThreshold,
+      };
+    });
+
+    return {
+      totalRuns,
+      bestNetWpm: Number(bestNetWpm.toFixed(2)),
+      averageNetWpm: Number((sumNetWpm / totalRuns).toFixed(2)),
+      averageGrossWpm: Number((sumGrossWpm / totalRuns).toFixed(2)),
+      averageAccuracy: Number((sumAccuracy / totalRuns).toFixed(2)),
+      averageTimeMs: Math.round(totalTypingTimeMs / totalRuns),
+      totalCorrectCharacters,
+      totalIncorrectCharacters,
+      totalAttemptedCharacters,
+      totalTypingTimeMs,
+      recentAverageNetWpm,
+      recentAverageAccuracy,
+      bestWpmByDifficulty,
+      bestTimeByDifficulty,
+      difficultyBreakdown: buildDifficultyBreakdown(docs),
+      recentRuns,
+      datapoints,
     };
   }
 }

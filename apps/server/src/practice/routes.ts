@@ -41,5 +41,19 @@ export function createPracticeRouter(practiceService: PracticeService) {
     },
   );
 
+  router.get(
+    "/practice/analytics",
+    requireAuth,
+    async (req: Request, res: Response, next: NextFunction) => {
+      if (!req.auth) return;
+      try {
+        const analytics = await practiceService.getUserSoloAnalytics(req.auth.user.id);
+        res.status(200).json({ analytics });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   return router;
 }

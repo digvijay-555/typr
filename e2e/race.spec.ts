@@ -183,7 +183,16 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(hostPage.getByText("#1 / 2")).toBeVisible();
 
       await hostPage.goto("/profile");
+      await expect(hostPage.getByTestId("multiplayer-analytics-view")).toBeVisible();
       await expect(hostPage.getByText("Best Completion Time by Difficulty")).toBeVisible();
+      await expect(hostPage.getByTestId("multiplayer-speed-chart")).toBeVisible();
+      await expect(hostPage.getByTestId("multiplayer-accuracy-chart")).toBeVisible();
+      await expect(hostPage.getByTestId("multiplayer-recent-table")).toContainText(`#${roomCode}`);
+
+      await hostPage.getByTestId("profile-tab-solo").click();
+      await expect(hostPage.getByTestId("solo-analytics-view")).toBeVisible();
+      await hostPage.getByTestId("profile-tab-multiplayer").click();
+      await expect(hostPage.getByTestId("multiplayer-analytics-view")).toBeVisible();
 
       expect(consoleErrors).toEqual([]);
     } finally {
@@ -348,6 +357,17 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(page.getByText(user.username).first()).toBeVisible();
       await page.click('button:has-text("Easy")');
       await expect(page.locator("table")).toContainText(user.username);
+
+      await page.goto("/profile");
+      await expect(page.getByTestId("solo-analytics-view")).toBeVisible();
+      await expect(page.getByTestId("solo-speed-chart")).toBeVisible();
+      await expect(page.getByTestId("solo-accuracy-chart")).toBeVisible();
+      await expect(page.getByTestId("solo-recent-table")).toContainText("EASY");
+      await expect(page.getByTestId("solo-recent-table").locator("tbody tr")).toHaveCount(1);
+
+      await page.getByTestId("profile-tab-multiplayer").click();
+      await expect(page.getByTestId("multiplayer-analytics-view")).toBeVisible();
+      await expect(page.getByTestId("multiplayer-speed-chart")).toBeVisible();
     } finally {
       await ctx.close();
     }

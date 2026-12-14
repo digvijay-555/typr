@@ -12,10 +12,16 @@ import type {
   PracticeStartResponse,
   RoomSnapshot,
   ServerToClientEvents,
+  SoloProfileAnalytics,
 } from "@neontype/shared";
 import { createRealtimeServer } from "../src/app";
 import { getEnv, type AppEnv } from "../src/config/env";
-import { createMongoConnection, ensureMongoIndexes, getCollections } from "../src/db/mongo";
+import {
+  createMongoConnection,
+  ensureMongoIndexes,
+  getCollections,
+  type SoloRunDoc,
+} from "../src/db/mongo";
 import { createRedisClient } from "../src/db/redis";
 import { seedPrompts } from "../src/db/seed";
 
@@ -422,6 +428,79 @@ describe("Single Player mode, anti-cheat validation, and Global Leaderboard", ()
       expect(soloHistRes.status).toBe(200);
       expect(soloHistRes.body.items).toHaveLength(1);
       expect(soloHistRes.body.bestByDifficulty.EASY).toBe(fastAck.result?.netWpm);
+
+      // Seed 11 older historical runs so fastPlayer has 12 total runs (>10)
+      const liveCreatedMs = new Date(fastAck.result!.createdAt).getTime();
+      const historicalDocs: SoloRunDoc[] = Array.from({ length: 11 }, (_, idx) => {
+        const difficulty = idx % 3 === 0 ? "MEDIUM" : idx % 3 === 1 ? "HARD" : "EASY";
+        return {
+          _id: `hist-run-${idx + 1}-${crypto.randomUUID().slice(0, 6)}`,
+          userId: fastPlayer.id,
+          username: fastPlayer.username,
+          promptId: `hist-prompt-${idx + 1}`,
+          difficulty,
+          netWpm: 30 + idx * 2,
+          grossWpm: 34 + idx * 2,
+          accuracy: 90 + (idx % 10),
+          correctCharacters: 120 + idx * 5,
+          incorrectCharacters: 4,
+          attemptedCharacters: 124 + idx * 5,
+          completionTimeMs: 25_000 - idx * 500,
+          createdAt: new Date(liveCreatedMs - (11 - idx) * 60_000),
+        };
+      });
+      await getCollections(db).soloRuns.insertMany(historicalDocs);
+
+      const unauthAnalytics = await request(serverPlay.app).get("/api/practice/analytics");
+      expect(unauthAnalytics.status).toBe(401);
+
+      const analyticsRes = await fastPlayer.agent.get("/api/practice/analytics");
+      expect(analyticsRes.status).toBe(200);
+      const analytics = analyticsRes.body.analytics as SoloProfileAnalytics;
+      expect(analytics.totalRuns).toBe(12);
+      expect(analytics.recentRuns).toHaveLength(10);
+      expect(analytics.recentRuns[0]?.runId).toBe(fastAck.result?.runId);
+      expect(analytics.recentRuns[9]?.runId).toBe(historicalDocs[2]?._id);
+
+      expect(analytics.datapoints).toHaveLength(12);
+      expect(analytics.datapoints[0]?.runNumber).toBe(1);
+      expect(analytics.datapoints[0]?.isRecent).toBe(false);
+      expect(analytics.datapoints[1]?.runNumber).toBe(2);
+      expect(analytics.datapoints[1]?.isRecent).toBe(false);
+      expect(analytics.datapoints[2]?.runNumber).toBe(3);
+      expect(analytics.datapoints[2]?.isRecent).toBe(true);
+      expect(analytics.datapoints[11]?.runId).toBe(fastAck.result?.runId);
+      expect(analytics.datapoints[11]?.isRecent).toBe(true);
+
+      const allRuns = [...historicalDocs, fastAck.result!];
+      const expectedAvgNet = Number(
+        (allRuns.reduce((sum, r) => sum + r.netWpm, 0) / 12).toFixed(2),
+      );
+      const expectedAvgAcc = Number(
+        (allRuns.reduce((sum, r) => sum + r.accuracy, 0) / 12).toFixed(2),
+      );
+      const recent10 = allRuns.slice(-10);
+      const expectedRecentAvgNet = Number(
+        (recent10.reduce((sum, r) => sum + r.netWpm, 0) / 10).toFixed(2),
+      );
+      expect(analytics.averageNetWpm).toBe(expectedAvgNet);
+      expect(analytics.averageAccuracy).toBe(expectedAvgAcc);
+      expect(analytics.recentAverageNetWpm).toBe(expectedRecentAvgNet);
+      expect(analytics.bestNetWpm).toBe(
+        Number(Math.max(...allRuns.map((r) => r.netWpm)).toFixed(2)),
+      );
+
+      const totalBreakdownRuns = analytics.difficultyBreakdown.reduce(
+        (sum, row) => sum + row.count,
+        0,
+      );
+      expect(totalBreakdownRuns).toBe(12);
+      const medRow = analytics.difficultyBreakdown.find((row) => row.difficulty === "MEDIUM");
+      const hardRow = analytics.difficultyBreakdown.find((row) => row.difficulty === "HARD");
+      const easyRow = analytics.difficultyBreakdown.find((row) => row.difficulty === "EASY");
+      expect(medRow?.count).toBe(4); // idx 0, 3, 6, 9
+      expect(hardRow?.count).toBe(4); // idx 1, 4, 7, 10
+      expect(easyRow?.count).toBe(4); // idx 2, 5, 8 + 1 live EASY run
     } finally {
       for (const s of openSockets) s.disconnect();
       await serverPlay.closeRealtime();

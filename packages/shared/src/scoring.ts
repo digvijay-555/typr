@@ -1,4 +1,9 @@
-import type { RaceResultEntry, ResultStatus } from "./types";
+import type {
+  Difficulty,
+  DifficultyAnalyticsRow,
+  RaceResultEntry,
+  ResultStatus,
+} from "./types";
 
 export interface WordRange {
   start: number;
@@ -284,6 +289,70 @@ export function rankRacePlayers(players: RankablePlayer[]): RaceResultEntry[] {
       attemptedCharacters: p.attemptedCharacters,
       completionTimeMs: p.finishedAt !== null ? Math.max(0, p.finishedAt - p.startedAt) : null,
       resultStatus,
+    };
+  });
+}
+
+export interface DifficultySample {
+  difficulty: Difficulty;
+  netWpm: number;
+  accuracy: number;
+  completionTimeMs: number | null;
+}
+
+/**
+ * Computes consistent per-difficulty summary metrics across Solo runs or Multiplayer race results.
+ */
+export function buildDifficultyBreakdown(
+  samples: readonly DifficultySample[],
+): DifficultyAnalyticsRow[] {
+  const order: Difficulty[] = ["EASY", "MEDIUM", "HARD"];
+  const buckets = new Map<
+    Difficulty,
+    {
+      count: number;
+      sumWpm: number;
+      bestWpm: number;
+      sumAccuracy: number;
+      bestTimeMs: number | null;
+    }
+  >();
+
+  for (const diff of order) {
+    buckets.set(diff, {
+      count: 0,
+      sumWpm: 0,
+      bestWpm: 0,
+      sumAccuracy: 0,
+      bestTimeMs: null,
+    });
+  }
+
+  for (const sample of samples) {
+    const b = buckets.get(sample.difficulty);
+    if (!b) continue;
+    b.count += 1;
+    b.sumWpm += sample.netWpm;
+    if (sample.netWpm > b.bestWpm) {
+      b.bestWpm = sample.netWpm;
+    }
+    b.sumAccuracy += sample.accuracy;
+    if (sample.completionTimeMs !== null) {
+      if (b.bestTimeMs === null || sample.completionTimeMs < b.bestTimeMs) {
+        b.bestTimeMs = sample.completionTimeMs;
+      }
+    }
+  }
+
+  return order.map((difficulty) => {
+    const b = buckets.get(difficulty)!;
+    return {
+      difficulty,
+      count: b.count,
+      averageNetWpm: b.count > 0 ? Number((b.sumWpm / b.count).toFixed(2)) : 0,
+      bestNetWpm: Number(b.bestWpm.toFixed(2)),
+      averageAccuracy: b.count > 0 ? Number((b.sumAccuracy / b.count).toFixed(2)) : 0,
+      bestTimeMs: b.bestTimeMs,
     };
   });
 }

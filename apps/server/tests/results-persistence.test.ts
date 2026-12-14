@@ -259,6 +259,37 @@ describe("scoring persistence, timeout/forfeit handling, lifetime stats, and his
       expect(hostHistory.body.items[0].rank).toBe(2);
       expect(hostHistory.body.items[0].totalPlayers).toBe(2);
       expect(hostHistory.body.items[0].resultStatus).toBe("INCOMPLETE");
+
+      const p2Analytics = await p2.agent.get("/api/me/analytics");
+      expect(p2Analytics.status).toBe(200);
+      expect(p2Analytics.body.analytics.stats.totalRaces).toBe(1);
+      expect(p2Analytics.body.analytics.stats.wins).toBe(1);
+      expect(p2Analytics.body.analytics.winRatePercent).toBe(100);
+      expect(p2Analytics.body.analytics.podiums).toBe(1);
+      expect(p2Analytics.body.analytics.finishedRaces).toBe(1);
+      expect(p2Analytics.body.analytics.averageGrossWpm).toBe(
+        completedPayload.results[0]?.grossWpm,
+      );
+      expect(p2Analytics.body.analytics.recentRaces).toHaveLength(1);
+      expect(p2Analytics.body.analytics.datapoints).toHaveLength(1);
+      expect(p2Analytics.body.analytics.datapoints[0].raceNumber).toBe(1);
+      expect(p2Analytics.body.analytics.datapoints[0].isRecent).toBe(true);
+      const p2EasyRow = p2Analytics.body.analytics.difficultyBreakdown.find(
+        (d: { difficulty: string }) => d.difficulty === "EASY",
+      );
+      expect(p2EasyRow.count).toBe(1);
+      expect(p2EasyRow.bestTimeMs).toBe(completedPayload.results[0]?.completionTimeMs);
+
+      const hostAnalytics = await host.agent.get("/api/me/analytics");
+      expect(hostAnalytics.status).toBe(200);
+      expect(hostAnalytics.body.analytics.stats.totalRaces).toBe(1);
+      expect(hostAnalytics.body.analytics.stats.wins).toBe(0);
+      expect(hostAnalytics.body.analytics.winRatePercent).toBe(0);
+      expect(hostAnalytics.body.analytics.podiums).toBe(0);
+      expect(hostAnalytics.body.analytics.finishedRaces).toBe(0);
+      expect(hostAnalytics.body.analytics.recentRaces).toHaveLength(1);
+      expect(hostAnalytics.body.analytics.datapoints).toHaveLength(1);
+      expect(hostAnalytics.body.analytics.datapoints[0].resultStatus).toBe("INCOMPLETE");
     } finally {
       for (const s of openSockets) {
         s.disconnect();

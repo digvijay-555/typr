@@ -6,6 +6,7 @@ import {
   registerSchema,
   resetPasswordSchema,
   type LifetimeStats,
+  type MultiplayerProfileAnalytics,
   type RaceHistoryEntry,
 } from "@neontype/shared";
 import type { ZodSchema } from "zod";
@@ -256,6 +257,43 @@ export function createAuthRouter(
       }
       const items: RaceHistoryEntry[] = [];
       res.status(200).json({ items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/me/analytics", requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+    if (!req.auth) return;
+    try {
+      if (options.resultsService) {
+        const analytics = await options.resultsService.getUserMultiplayerAnalytics(req.auth.user.id);
+        res.status(200).json({ analytics });
+        return;
+      }
+      const empty: MultiplayerProfileAnalytics = {
+        stats: {
+          totalRaces: 0,
+          wins: 0,
+          bestWpm: 0,
+          averageWpm: 0,
+          averageAccuracy: 0,
+          bestTimeByDifficulty: { EASY: null, MEDIUM: null, HARD: null },
+        },
+        averageGrossWpm: 0,
+        winRatePercent: 0,
+        podiums: 0,
+        finishedRaces: 0,
+        totalCorrectCharacters: 0,
+        totalIncorrectCharacters: 0,
+        difficultyBreakdown: [
+          { difficulty: "EASY", count: 0, averageNetWpm: 0, bestNetWpm: 0, averageAccuracy: 0, bestTimeMs: null },
+          { difficulty: "MEDIUM", count: 0, averageNetWpm: 0, bestNetWpm: 0, averageAccuracy: 0, bestTimeMs: null },
+          { difficulty: "HARD", count: 0, averageNetWpm: 0, bestNetWpm: 0, averageAccuracy: 0, bestTimeMs: null },
+        ],
+        recentRaces: [],
+        datapoints: [],
+      };
+      res.status(200).json({ analytics: empty });
     } catch (err) {
       next(err);
     }
