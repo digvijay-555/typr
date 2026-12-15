@@ -29,7 +29,6 @@ import { useAuth } from "@/components/AuthProvider";
 import { PassageDisplay } from "@/components/PassageDisplay";
 import { TestConfigBadge, TestConfigSelector } from "@/components/TestConfigSelector";
 import { TextOptionsSummary, TextOptionsToggles } from "@/components/TextOptionsToggles";
-import { ApiError, apiFetch } from "@/lib/api";
 import { createRoomSocket, type NeonTypeSocket } from "@/lib/socket";
 
 const DIFFICULTIES: Difficulty[] = ["EASY", "MEDIUM", "HARD"];
@@ -41,11 +40,6 @@ function formatDurationMs(ms: number): string {
   const seconds = totalSeconds % 60;
   const tenths = Math.floor((safeMs % 1000) / 100);
   return `${minutes}:${String(seconds).padStart(2, "0")}.${tenths}`;
-}
-
-interface SoloHistoryResponse {
-  items: SoloRunResult[];
-  bestByDifficulty: Record<Difficulty, number | null>;
 }
 
 export function SinglePlayerView() {
@@ -63,19 +57,11 @@ export function SinglePlayerView() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [liveWpm, setLiveWpm] = useState(0);
   const [liveAccuracy, setLiveAccuracy] = useState(100);
-  const [liveProgress, setLiveProgress] = useState(0);
   const [result, setResult] = useState<SoloRunResult | null>(null);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
-
-  const [history, setHistory] = useState<SoloRunResult[]>([]);
-  const [bestByDifficulty, setBestByDifficulty] = useState<Record<Difficulty, number | null>>({
-    EASY: null,
-    MEDIUM: null,
-    HARD: null,
-  });
 
   const socketRef = useRef<NeonTypeSocket | null>(null);
   const clientSeqRef = useRef(0);
@@ -149,22 +135,6 @@ export function SinglePlayerView() {
     }
   }, [storageKey]);
 
-  const loadSoloHistory = useCallback(async () => {
-    try {
-      const data = await apiFetch<SoloHistoryResponse>("/api/practice/history");
-      setHistory(data.items);
-      setBestByDifficulty(data.bestByDifficulty);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadSoloHistory();
-  }, [loadSoloHistory]);
-
   const startNewRun = useCallback(
     (
       targetDiff: Difficulty,
@@ -190,7 +160,6 @@ export function SinglePlayerView() {
       setEndsAt(null);
       setLiveWpm(0);
       setLiveAccuracy(100);
-      setLiveProgress(0);
       clientSeqRef.current = 0;
 
       sock.emit(
@@ -242,10 +211,8 @@ export function SinglePlayerView() {
       }
       setLiveWpm(payload.ack.wpm);
       setLiveAccuracy(payload.ack.accuracy);
-      setLiveProgress(payload.ack.progressPercent);
       if (payload.ack.result) {
         setResult(payload.ack.result);
-        void loadSoloHistory();
       }
     });
 
@@ -253,7 +220,7 @@ export function SinglePlayerView() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [loadSoloHistory]);
+  }, []);
 
   // Automatically start initial Single Player run once saved settings are loaded and Socket.IO connects
   useEffect(() => {
@@ -364,11 +331,9 @@ export function SinglePlayerView() {
         }
         setLiveWpm(ack.wpm);
         setLiveAccuracy(ack.accuracy);
-        setLiveProgress(ack.progressPercent);
 
         if (ack.finished && ack.result) {
           setResult(ack.result);
-          void loadSoloHistory();
         }
       },
     );
@@ -395,7 +360,7 @@ export function SinglePlayerView() {
   );
 
   return (
-    <div className="space-y-8">
+    <div className="flex flex-1 flex-col">
       {isFocusBlurred && (
         <div
           data-testid="practice-focus-blur"
@@ -404,11 +369,14 @@ export function SinglePlayerView() {
         />
       )}
 
-      {/* Single-Line Filter Toolbar (No Header Box) */}
-      <div
-        data-testid="practice-filter-bar"
-        className="mx-auto flex max-w-full flex-nowrap items-center justify-center gap-2 overflow-x-auto rounded-md border border-border/70 bg-surface/60 px-3 py-1.5 whitespace-nowrap"
-      >
+      {/* Aligned Filter Bar + Typing Stage (slightly above vertical center, compact gaps) */}
+      <div className="h-3 shrink-0 sm:h-5" aria-hidden="true" />
+      <div className="mx-auto flex w-full max-w-5xl flex-col justify-center gap-6">
+        {/* Single-Line Filter Toolbar (No Header Box) */}
+        <div
+          data-testid="practice-filter-bar"
+          className="mx-auto flex max-w-full flex-nowrap items-center justify-center gap-2 overflow-x-auto rounded-md border border-border/70 bg-surface/60 px-3 py-1.5 whitespace-nowrap"
+        >
         <TextOptionsToggles
           value={textOptions}
           onChange={handleChangeTextOptions}
@@ -457,299 +425,196 @@ export function SinglePlayerView() {
         />
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-sm border border-danger/50 bg-danger/10 px-4 py-2.5 text-sm text-danger"
-        >
-          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {/* Result Banner on Completion */}
-      {result && (
-        <section className="rounded-md border border-neon-cyan/50 bg-surface p-6">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-3">
-              <CheckCircle2 className="h-6 w-6 text-success" aria-hidden="true" />
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs uppercase tracking-wider text-success">
-                    VERIFIED SOLO RUN · {result.difficulty}
-                  </span>
-                  <TestConfigBadge config={result.testConfig} />
-                  <TextOptionsSummary options={result.textOptions} />
-                  {result.isNewPersonalBest && (
-                    <span className="inline-flex items-center gap-1 rounded-sm border border-neon-yellow/60 bg-neon-yellow/15 px-2 py-0.5 font-mono text-[11px] text-neon-yellow">
-                      <Award className="h-3 w-3" aria-hidden="true" />
-                      NEW PERSONAL BEST
-                    </span>
-                  )}
-                </div>
-                <h2 className="mt-1 text-xl font-semibold text-text-primary">
-                  {Math.round(result.netWpm)} Net WPM · {result.accuracy.toFixed(1)}% Accuracy
-                  {result.globalRank !== null && (
-                    <span className="ml-2 font-mono text-base text-neon-cyan">
-                      (Global Rank #{result.globalRank})
-                    </span>
-                  )}
-                </h2>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => startNewRun(difficulty, textOptions, testConfig)}
-                className="inline-flex items-center gap-2 rounded-sm border border-neon-cyan/70 bg-neon-cyan/15 px-4 py-2 text-sm font-semibold text-neon-cyan hover:bg-neon-cyan/25"
-              >
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                <span>Play Again</span>
-              </button>
-              <Link
-                href="/leaderboard"
-                className="inline-flex items-center gap-2 rounded-sm border border-border bg-surface-raised px-4 py-2 text-sm font-medium text-text-primary hover:border-neon-cyan/50"
-              >
-                <Trophy className="h-4 w-4 text-neon-yellow" aria-hidden="true" />
-                <span>Global Leaderboard</span>
-              </Link>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Frameless 3-Line Auto-Scrolling Typing Area Directly on Dark Background */}
-      <section
-        data-testid="practice-typing-surface"
-        className={`py-4 transition-all ${isFocusBlurred ? "relative z-40" : ""}`}
-      >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-          <div className="flex flex-wrap items-center gap-2.5 text-text-muted">
-            <span
-              data-testid="practice-timer"
-              className={
-                result
-                  ? "font-semibold text-success"
-                  : startedAt
-                    ? "text-base font-semibold text-neon-cyan"
-                    : "text-text-muted"
-              }
-            >
-              {result
-                ? `FINISHED IN ${formatDurationMs(result.completionTimeMs)}`
-                : isTimeMode
-                  ? startedAt
-                    ? formatDurationMs(remainingMs)
-                    : `TIME LIMIT: ${activeConfig.timeLimitSeconds}s`
-                  : startedAt
-                    ? formatDurationMs(elapsedMs)
-                    : session
-                      ? `${promptWordCount} WORDS · ${activeConfig.mode}`
-                      : "PREPARING…"}
-            </span>
-          </div>
-          {isFocusBlurred && (
-            <div className="flex items-center gap-3 text-text-secondary">
-              <span>
-                <strong className="text-neon-cyan">{Math.round(liveWpm)}</strong> WPM
-              </span>
-              <span>
-                <strong className="text-text-primary">{liveAccuracy.toFixed(0)}%</strong> ACC
-              </span>
-            </div>
-          )}
-        </div>
-
-        {session ? (
-          <div className="relative" onClick={focusPassageInput}>
-            <label htmlFor="practice-typing-input" className="sr-only">
-              Type directly over the displayed passage
-            </label>
-            <textarea
-              id="practice-typing-input"
-              ref={textareaRef}
-              value={typedText}
-              onChange={(e) => handleInputChange(e.target.value)}
-              onFocus={() => setIsInputFocused(true)}
-              onBlur={() => setIsInputFocused(false)}
-              onPaste={handlePaste}
-              onDrop={handleDrop}
-              disabled={!session || Boolean(result) || starting}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              className="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden opacity-[0.001] outline-none"
-            />
-            <PassageDisplay
-              promptText={session.promptText}
-              typedText={typedText}
-              showProgressColors
-              isFinished={Boolean(result)}
-              isFocused={isInputFocused}
-              frameless
-              threeLineMode
-              wrongWordRanges={localEval?.wrongWordRanges}
-              onClick={focusPassageInput}
-            />
-            {!result && !isInputFocused && !starting && (
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={focusPassageInput}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/40 bg-bg/90 px-2.5 py-1 font-mono text-[11px] text-neon-cyan hover:bg-neon-cyan/15"
-              >
-                Click text to focus &amp; type directly
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="flex h-[132px] items-center justify-center font-mono text-xs text-text-muted">
-            Connecting to server prompt library…
+        {error && (
+          <div
+            role="alert"
+            className="flex w-full items-center gap-2 rounded-sm border border-danger/50 bg-danger/10 px-4 py-2.5 text-sm text-danger"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
           </div>
         )}
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            data-testid="reload-text-button"
-            disabled={connectionState !== "connected" || starting}
-            onClick={handleReloadText}
-            title="Reload a fresh passage text (Tab + Enter)"
-            className="inline-flex items-center gap-1.5 rounded-sm border border-border/80 bg-surface/60 px-3 py-1.5 font-mono text-xs font-medium text-text-secondary transition-colors hover:border-neon-cyan/60 hover:text-neon-cyan disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{starting ? "Reloading…" : "Reload Text"}</span>
-          </button>
-          <p className="font-mono text-[11px] text-text-muted">
-            Tab + Enter to reload · Backspace allowed · Paste disabled
-          </p>
-        </div>
+        {/* Result Banner on Completion */}
+        {result && (
+          <section className="rounded-md border border-neon-cyan/50 bg-surface p-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="h-6 w-6 text-success" aria-hidden="true" />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs uppercase tracking-wider text-success">
+                      VERIFIED SOLO RUN · {result.difficulty}
+                    </span>
+                    <TestConfigBadge config={result.testConfig} />
+                    <TextOptionsSummary options={result.textOptions} />
+                    {result.isNewPersonalBest && (
+                      <span className="inline-flex items-center gap-1 rounded-sm border border-neon-yellow/60 bg-neon-yellow/15 px-2 py-0.5 font-mono text-[11px] text-neon-yellow">
+                        <Award className="h-3 w-3" aria-hidden="true" />
+                        NEW PERSONAL BEST
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="mt-1 text-xl font-semibold text-text-primary">
+                    {Math.round(result.netWpm)} Net WPM · {result.accuracy.toFixed(1)}% Accuracy ·{" "}
+                    <span className="font-mono text-base text-text-secondary">
+                      FINISH TIME {(result.completionTimeMs / 1000).toFixed(2)}s
+                    </span>
+                    {result.globalRank !== null && (
+                      <span className="ml-2 font-mono text-base text-neon-cyan">
+                        (Global Rank #{result.globalRank})
+                      </span>
+                    )}
+                  </h2>
+                </div>
+              </div>
 
-        {pasteNotice && <p className="mt-2 font-mono text-xs text-neon-yellow">{pasteNotice}</p>}
-      </section>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => startNewRun(difficulty, textOptions, testConfig)}
+                  className="inline-flex items-center gap-2 rounded-sm border border-neon-cyan/70 bg-neon-cyan/15 px-4 py-2 text-sm font-semibold text-neon-cyan hover:bg-neon-cyan/25"
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  <span>Play Again</span>
+                </button>
+                <Link
+                  href="/leaderboard"
+                  className="inline-flex items-center gap-2 rounded-sm border border-border bg-surface-raised px-4 py-2 text-sm font-medium text-text-primary hover:border-neon-cyan/50"
+                >
+                  <Trophy className="h-4 w-4 text-neon-yellow" aria-hidden="true" />
+                  <span>Global Leaderboard</span>
+                </Link>
+              </div>
+            </div>
+          </section>
+        )}
 
-      {/* Telemetry Strip */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-sm border border-border bg-surface p-4">
-          <div className="font-mono text-[11px] text-text-muted">NET WPM</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-neon-cyan">
-            {Math.round(result ? result.netWpm : liveWpm)}
-          </div>
-        </div>
-        <div className="rounded-sm border border-border bg-surface p-4">
-          <div className="font-mono text-[11px] text-text-muted">ACCURACY</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-text-primary">
-            {(result ? result.accuracy : liveAccuracy).toFixed(1)}%
-          </div>
-        </div>
-        <div className="rounded-sm border border-border bg-surface p-4">
-          <div className="font-mono text-[11px] text-text-muted">PROGRESS</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-neon-green">
-            {(
-              result
-                ? 100
-                : isTimeMode
-                  ? startedAt
-                    ? Math.min(99, ((timeLimitMs - remainingMs) / Math.max(1, timeLimitMs)) * 100)
-                    : 0
-                  : liveProgress
-            ).toFixed(0)}
-            %
-          </div>
-        </div>
-        <div className="rounded-sm border border-border bg-surface p-4">
-          <div className="font-mono text-[11px] text-text-muted">
-            {result ? "FINISH TIME" : isTimeMode ? "TIME LEFT" : "ELAPSED"}
-          </div>
-          <div
-            data-testid="practice-timer-value"
-            className={`mt-1 font-mono text-2xl font-bold ${
-              result ? "text-success" : "text-text-primary"
-            }`}
-          >
-            {formatDurationMs(
-              result ? result.completionTimeMs : isTimeMode ? remainingMs : elapsedMs,
+        {/* Frameless 3-Line Auto-Scrolling Passage Centered Directly on Dark Background */}
+        <section
+          data-testid="practice-typing-surface"
+          className={`mt-5 transition-all ${isFocusBlurred ? "relative z-40" : ""}`}
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-sm">
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                data-testid="practice-timer"
+                className={
+                  result
+                    ? "font-semibold text-success"
+                    : startedAt
+                      ? "font-semibold text-neon-cyan"
+                      : "text-text-muted"
+                }
+              >
+                {result
+                  ? "FINISH TIME"
+                  : isTimeMode
+                    ? startedAt
+                      ? "TIME LEFT"
+                      : `TIME LIMIT: ${activeConfig.timeLimitSeconds}s`
+                    : startedAt
+                      ? "ELAPSED"
+                      : session
+                        ? `${promptWordCount} WORDS · ${activeConfig.mode}`
+                        : "PREPARING…"}
+              </span>
+              <span
+                data-testid="practice-timer-value"
+                className={`text-xl font-semibold ${
+                  result ? "text-success" : startedAt ? "text-neon-cyan" : "text-text-secondary"
+                }`}
+              >
+                {formatDurationMs(
+                  result ? result.completionTimeMs : isTimeMode ? remainingMs : elapsedMs,
+                )}
+              </span>
+            </div>
+
+            {isFocusBlurred && (
+              <div className="flex items-center gap-3 text-text-secondary">
+                <span>
+                  <strong className="text-neon-cyan">{Math.round(liveWpm)}</strong> WPM
+                </span>
+                <span>
+                  <strong className="text-text-primary">{liveAccuracy.toFixed(0)}%</strong> ACC
+                </span>
+              </div>
             )}
           </div>
-        </div>
-      </section>
 
-      {/* Personal Bests & Recent Solo History */}
-      <section className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-md border border-border bg-surface p-6">
-          <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
-            Solo Personal Bests
-          </h2>
-          <dl className="mt-4 space-y-3 font-mono text-xs">
-            {DIFFICULTIES.map((diff) => (
-              <div
-                key={diff}
-                className="flex items-center justify-between rounded-sm border border-border bg-surface-raised px-3.5 py-2.5"
-              >
-                <dt className="text-text-muted">{diff}</dt>
-                <dd className="text-sm font-semibold text-neon-cyan">
-                  {bestByDifficulty[diff] !== null ? `${Math.round(bestByDifficulty[diff]!)} WPM` : "—"}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-
-        <div className="rounded-md border border-border bg-surface p-6 lg:col-span-2">
-          <div className="flex items-center justify-between border-b border-border pb-3">
-            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
-              Recent Single Player Runs
-            </h2>
-            <Link href="/leaderboard" className="font-mono text-xs text-neon-cyan hover:underline">
-              Global Leaderboard
-            </Link>
-          </div>
-
-          {history.length === 0 ? (
-            <p className="mt-4 text-sm text-text-secondary">
-              No completed Single Player runs yet. Finish the passage above to set your benchmark on
-              the Global Leaderboard.
-            </p>
+          {session ? (
+            <div className="relative" onClick={focusPassageInput}>
+              <label htmlFor="practice-typing-input" className="sr-only">
+                Type directly over the displayed passage
+              </label>
+              <textarea
+                id="practice-typing-input"
+                ref={textareaRef}
+                value={typedText}
+                onChange={(e) => handleInputChange(e.target.value)}
+                onFocus={() => setIsInputFocused(true)}
+                onBlur={() => setIsInputFocused(false)}
+                onPaste={handlePaste}
+                onDrop={handleDrop}
+                disabled={!session || Boolean(result) || starting}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                className="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden opacity-[0.001] outline-none"
+              />
+              <PassageDisplay
+                promptText={session.promptText}
+                typedText={typedText}
+                showProgressColors
+                isFinished={Boolean(result)}
+                isFocused={isInputFocused}
+                frameless
+                threeLineMode
+                wrongWordRanges={localEval?.wrongWordRanges}
+                onClick={focusPassageInput}
+              />
+              {!result && !isInputFocused && !starting && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={focusPassageInput}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/40 bg-bg/90 px-2.5 py-1 font-mono text-[11px] text-neon-cyan hover:bg-neon-cyan/15"
+                >
+                  Click text to focus &amp; type directly
+                </button>
+              )}
+            </div>
           ) : (
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-left font-mono text-xs">
-                <thead>
-                  <tr className="border-b border-border text-text-muted">
-                    <th className="py-2 pr-4">Date</th>
-                    <th className="py-2 pr-4">Difficulty</th>
-                    <th className="py-2 pr-4">Net WPM</th>
-                    <th className="py-2 pr-4">Accuracy</th>
-                    <th className="py-2">Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {history.slice(0, 6).map((item) => (
-                    <tr key={item.runId} className="border-b border-border/60">
-                      <td className="py-2 pr-4 text-text-secondary">
-                        {new Date(item.createdAt).toLocaleString()}
-                      </td>
-                      <td className="py-2 pr-4 text-text-primary">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span>{item.difficulty}</span>
-                          <TestConfigBadge config={item.testConfig} compact />
-                          <TextOptionsSummary options={item.textOptions} />
-                        </div>
-                      </td>
-                      <td className="py-2 pr-4 text-neon-cyan">{Math.round(item.netWpm)}</td>
-                      <td className="py-2 pr-4 text-text-primary">{item.accuracy.toFixed(1)}%</td>
-                      <td className="py-2 text-text-secondary">
-                        {(item.completionTimeMs / 1000).toFixed(2)}s
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="flex h-[162px] items-center justify-center font-mono text-sm text-text-muted">
+              Connecting to server prompt library…
             </div>
           )}
-        </div>
-      </section>
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-4">
+            <button
+              type="button"
+              data-testid="reload-text-button"
+              disabled={connectionState !== "connected" || starting}
+              onClick={handleReloadText}
+              title="Reload a fresh passage text (Tab + Enter)"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-border/80 bg-surface/60 px-3 py-1.5 font-mono text-xs font-medium text-text-secondary transition-colors hover:border-neon-cyan/60 hover:text-neon-cyan disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{starting ? "Reloading…" : "Reload Text"}</span>
+            </button>
+            <p className="font-mono text-[11px] text-text-muted">
+              Tab + Enter to reload · Backspace allowed · Paste disabled
+            </p>
+          </div>
+
+          {pasteNotice && (
+            <p className="mt-2 text-center font-mono text-xs text-neon-yellow">{pasteNotice}</p>
+          )}
+        </section>
+      </div>
+      <div className="min-h-6 flex-1" aria-hidden="true" />
     </div>
   );
 }

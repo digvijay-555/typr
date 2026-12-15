@@ -54,6 +54,15 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(hostPage.locator("body")).not.toContainText(/neontype/i);
       const bgColor = await hostPage.evaluate(() => getComputedStyle(document.body).backgroundColor);
       expect(bgColor).toBe("rgb(5, 5, 5)");
+      const navStyles = await hostPage.locator("header").evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { position: s.position, backgroundColor: s.backgroundColor };
+      });
+      expect(navStyles.position).toBe("static");
+      expect(navStyles.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      for (const href of ["/", "/compete", "/history", "/leaderboard", "/profile"]) {
+        await expect(hostPage.locator(`header a[href="${href}"] svg`)).toBeVisible();
+      }
 
       // Host navigates to Compete mode and creates an EASY room
       await hostPage.click('a[href="/compete"]');
@@ -286,12 +295,19 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
 
     try {
       const user = await registerInBrowser(page, "solo");
-      // Home screen (/) renders decluttered Single Player mode directly (no header box, single-line filters, 3-line passage)
+      // Home screen (/) renders centered, decluttered Single Player mode directly (no header box, no bottom stats, single-line filters, 3-line passage)
       await expect(page).toHaveURL("http://localhost:3000/");
       await expect(page.getByText("Solo Time Trial & Practice")).toHaveCount(0);
+      await expect(page.getByText("Solo Personal Bests")).toHaveCount(0);
+      await expect(page.getByText("Recent Single Player Runs")).toHaveCount(0);
       const filterBarBox = await page.getByTestId("practice-filter-bar").boundingBox();
       expect(filterBarBox).not.toBeNull();
       expect(filterBarBox!.height).toBeLessThanOrEqual(52);
+      const viewport = page.viewportSize()!;
+      const surfaceBox = await page.getByTestId("practice-typing-surface").boundingBox();
+      expect(surfaceBox).not.toBeNull();
+      const surfaceCenterX = surfaceBox!.x + surfaceBox!.width / 2;
+      expect(Math.abs(surfaceCenterX - viewport.width / 2)).toBeLessThanOrEqual(40);
 
       await page.click('button:has-text("EASY")');
       const input = page.locator("#practice-typing-input");
@@ -302,7 +318,7 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       expect(practiceBox!.height).toBeLessThanOrEqual(2);
       const threeLineBox = await page.getByTestId("three-line-passage").boundingBox();
       expect(threeLineBox).not.toBeNull();
-      expect(Math.round(threeLineBox!.height)).toBe(132);
+      expect(Math.round(threeLineBox!.height)).toBe(162);
       await expect(page.getByTestId("practice-focus-blur")).toHaveCount(0);
 
       // Switch to 10 words + enable Numbers and disable Punctuation + Capitals in Single Player mode

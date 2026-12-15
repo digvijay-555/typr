@@ -15,7 +15,7 @@ interface PassageDisplayProps {
   onClick?: () => void;
 }
 
-const THREE_LINE_HEIGHT_PX = 44;
+const THREE_LINE_HEIGHT_PX = 54;
 
 function isInWrongWord(idx: number, wrongWordRanges: WordRange[]): boolean {
   for (const range of wrongWordRanges) {
@@ -84,8 +84,8 @@ export function PassageDisplay({
 
   const wrapperClasses = frameless
     ? threeLineMode
-      ? "relative h-[132px] overflow-hidden select-none bg-transparent p-0 font-mono text-2xl leading-[44px] tracking-wide"
-      : "relative select-none bg-transparent p-0 font-mono text-2xl leading-[44px] tracking-wide"
+      ? "relative h-[162px] overflow-hidden select-none bg-transparent p-0 font-mono text-3xl leading-[54px] tracking-wide"
+      : "relative select-none bg-transparent p-0 font-mono text-3xl leading-[54px] tracking-wide"
     : `mt-4 max-h-64 overflow-y-auto select-none rounded-sm border bg-surface-raised p-6 font-mono text-lg leading-relaxed tracking-wide transition-colors ${
         showProgressColors && !isFinished && isFocused
           ? "border-neon-cyan/70 shadow-[0_0_0_1px_rgba(0,229,255,0.18)]"

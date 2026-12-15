@@ -33,7 +33,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-bg">
       <TopNav />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">{children}</main>
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pb-6 pt-3">{children}</main>
     </div>
   );
 }

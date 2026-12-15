@@ -2,15 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, User as UserIcon } from "lucide-react";
+import { History, Keyboard, LogOut, Trophy, User, Users } from "lucide-react";
 import { useState } from "react";
 import { useAuth } from "./AuthProvider";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Single Player" },
-  { href: "/compete", label: "Compete" },
-  { href: "/history", label: "History" },
-  { href: "/leaderboard", label: "Leaderboard" },
+  { href: "/", label: "Single Player", icon: Keyboard },
+  { href: "/compete", label: "Multiplayer", icon: Users },
+  { href: "/history", label: "History", icon: History },
+  { href: "/leaderboard", label: "Leaderboard", icon: Trophy },
 ];
 
 export function TopNav() {
@@ -30,18 +30,19 @@ export function TopNav() {
   };
 
   return (
-    <header className="border-b border-border bg-surface">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
+    <header className="bg-transparent">
+      <div className="mx-auto flex h-20 max-w-6xl items-center justify-between px-6">
         <div className="flex items-center gap-8">
           <Link
             href="/"
-            className="font-mono text-base font-bold tracking-widest text-neon-cyan transition-opacity hover:opacity-90"
+            className="bg-gradient-to-r from-neon-cyan via-neon-green to-neon-cyan bg-clip-text font-mono text-2xl font-extrabold tracking-[0.22em] text-transparent drop-shadow-[0_0_14px_rgba(0,229,255,0.4)] transition-opacity hover:opacity-90 sm:text-3xl"
           >
             TYPR
           </Link>
 
-          <nav aria-label="Main navigation" className="flex items-center gap-1">
+          <nav aria-label="Main navigation" className="flex items-center gap-2 sm:gap-3">
             {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
               const active =
                 item.href === "/"
                   ? pathname === "/" || pathname.startsWith("/practice")
@@ -52,13 +53,15 @@ export function TopNav() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`rounded-sm px-3 py-1.5 text-sm font-medium transition-colors ${
+                  title={item.label}
+                  className={`inline-flex items-center gap-2 rounded-sm px-3 py-2 text-[15px] font-medium transition-colors ${
                     active
-                      ? "bg-surface-raised text-text-primary border border-border"
-                      : "text-text-secondary hover:text-text-primary hover:bg-surface-raised/60"
+                      ? "text-neon-cyan"
+                      : "text-text-secondary hover:text-text-primary"
                   }`}
                 >
-                  {item.label}
+                  <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                  <span className="hidden sm:inline">{item.label}</span>
                 </Link>
               );
             })}
@@ -66,26 +69,28 @@ export function TopNav() {
         </div>
 
         {user && (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-4">
             <Link
               href="/profile"
-              className={`flex items-center gap-2 rounded-sm border px-3 py-1.5 text-sm transition-colors ${
+              title="Profile"
+              className={`inline-flex items-center gap-2 rounded-sm px-3 py-2 text-[15px] font-medium transition-colors ${
                 pathname.startsWith("/profile")
-                  ? "border-neon-cyan/50 bg-surface-raised text-text-primary"
-                  : "border-border bg-surface-raised text-text-secondary hover:border-neon-cyan/40 hover:text-text-primary"
+                  ? "text-neon-cyan"
+                  : "text-text-secondary hover:text-text-primary"
               }`}
             >
-              <UserIcon className="h-3.5 w-3.5 text-neon-cyan" aria-hidden="true" />
-              <span className="font-mono text-xs text-text-primary">{user.username}</span>
+              <User className="h-[18px] w-[18px] text-neon-cyan" aria-hidden="true" />
+              <span className="font-mono text-sm">{user.username}</span>
             </Link>
             <button
               type="button"
               onClick={handleLogout}
               disabled={signingOut}
-              className="flex items-center gap-1.5 rounded-sm border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-danger/60 hover:text-danger disabled:opacity-50"
+              title="Sign out"
+              className="inline-flex items-center gap-2 rounded-sm px-3 py-2 text-sm font-medium text-text-muted transition-colors hover:text-danger disabled:opacity-50"
             >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{signingOut ? "Signing out…" : "Sign out"}</span>
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden md:inline">{signingOut ? "Signing out…" : "Sign out"}</span>
             </button>
           </div>
         )}
