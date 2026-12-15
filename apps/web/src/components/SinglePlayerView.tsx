@@ -395,7 +395,7 @@ export function SinglePlayerView() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {isFocusBlurred && (
         <div
           data-testid="practice-focus-blur"
@@ -404,64 +404,58 @@ export function SinglePlayerView() {
         />
       )}
 
-      {/* Header & Controls */}
-      <section className="flex flex-col justify-between gap-4 rounded-md border border-border bg-surface p-6 lg:flex-row lg:items-center">
-        <div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-green">
-              SINGLE PLAYER · GLOBAL LEADERBOARD MODE
-            </span>
-            <span
-              aria-live="polite"
-              className={`font-mono text-xs ${
-                connectionState === "connected"
-                  ? "text-success"
-                  : connectionState === "reconnecting"
-                    ? "text-neon-yellow"
-                    : "text-danger"
+      {/* Single-Line Filter Toolbar (No Header Box) */}
+      <div
+        data-testid="practice-filter-bar"
+        className="mx-auto flex max-w-full flex-nowrap items-center justify-center gap-2 overflow-x-auto rounded-md border border-border/70 bg-surface/60 px-3 py-1.5 whitespace-nowrap"
+      >
+        <TextOptionsToggles
+          value={textOptions}
+          onChange={handleChangeTextOptions}
+          disabled={connectionState !== "connected" || starting}
+          compact
+        />
+
+        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+
+        <TestConfigSelector
+          value={testConfig}
+          onChange={handleChangeTestConfig}
+          disabled={connectionState !== "connected" || starting}
+          compact
+        />
+
+        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+
+        <div className="flex flex-nowrap items-center gap-1" role="group" aria-label="Difficulty">
+          {DIFFICULTIES.map((diff) => (
+            <button
+              key={diff}
+              type="button"
+              onClick={() => handleSelectDifficulty(diff)}
+              className={`rounded-sm px-2 py-1 font-mono text-xs transition-colors ${
+                difficulty === diff
+                  ? "bg-neon-cyan/15 font-semibold text-neon-cyan"
+                  : "text-text-muted hover:text-text-primary"
               }`}
             >
-              ● {connectionState.toUpperCase()}
-            </span>
-          </div>
-          <h1 className="mt-1.5 text-xl font-semibold text-text-primary">
-            Solo Time Trial &amp; Practice
-          </h1>
-          <p className="mt-1 text-sm text-text-secondary">
-            Completed runs are verified on the server and automatically update your rank on the
-            Global Leaderboard.
-          </p>
+              {diff}
+            </button>
+          ))}
         </div>
 
-        <div className="flex flex-col items-start gap-2.5 lg:items-end">
-          <div className="flex flex-wrap items-center gap-2">
-            {DIFFICULTIES.map((diff) => (
-              <button
-                key={diff}
-                type="button"
-                onClick={() => handleSelectDifficulty(diff)}
-                className={`rounded-sm border px-3 py-2 font-mono text-xs transition-colors ${
-                  difficulty === diff
-                    ? "border-neon-cyan bg-neon-cyan/15 text-neon-cyan"
-                    : "border-border bg-surface-raised text-text-secondary hover:text-text-primary"
-                }`}
-              >
-                {diff}
-              </button>
-            ))}
-          </div>
-          <TestConfigSelector
-            value={testConfig}
-            onChange={handleChangeTestConfig}
-            disabled={connectionState !== "connected" || starting}
-          />
-          <TextOptionsToggles
-            value={textOptions}
-            onChange={handleChangeTextOptions}
-            disabled={connectionState !== "connected" || starting}
-          />
-        </div>
-      </section>
+        <span
+          aria-live="polite"
+          title={`Server connection: ${connectionState}`}
+          className={`ml-1 inline-block h-2 w-2 shrink-0 rounded-full ${
+            connectionState === "connected"
+              ? "bg-success"
+              : connectionState === "reconnecting"
+                ? "bg-neon-yellow"
+                : "bg-danger"
+          }`}
+        />
+      </div>
 
       {error && (
         <div
@@ -525,49 +519,46 @@ export function SinglePlayerView() {
         </section>
       )}
 
-      {/* Inline Passage & Direct Typing Surface */}
+      {/* Frameless 3-Line Auto-Scrolling Typing Area Directly on Dark Background */}
       <section
         data-testid="practice-typing-surface"
-        className={`rounded-md border bg-surface p-6 transition-all ${
-          isFocusBlurred
-            ? "relative z-40 border-neon-cyan/50 shadow-[0_0_40px_rgba(0,0,0,0.75)]"
-            : "border-border"
-        }`}
+        className={`py-4 transition-all ${isFocusBlurred ? "relative z-40" : ""}`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
-              {session
-                ? `PASSAGE (${promptWordCount} WORDS · ${session.promptCharacterCount} CHARS)`
-                : "PREPARING PASSAGE…"}
-            </span>
-            <TestConfigBadge config={session?.testConfig ?? testConfig} />
-            <TextOptionsSummary options={session?.textOptions ?? textOptions} />
-          </div>
-          <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
-            {isFocusBlurred && (
-              <span className="text-text-secondary">
-                <strong className="text-neon-cyan">{Math.round(liveWpm)}</strong> WPM ·{" "}
-                <strong className="text-text-primary">{liveAccuracy.toFixed(0)}%</strong>
-              </span>
-            )}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 text-text-muted">
             <span
               data-testid="practice-timer"
               className={
-                result ? "text-success" : startedAt ? "text-neon-cyan" : "text-text-muted"
+                result
+                  ? "font-semibold text-success"
+                  : startedAt
+                    ? "text-base font-semibold text-neon-cyan"
+                    : "text-text-muted"
               }
             >
               {result
                 ? `FINISHED IN ${formatDurationMs(result.completionTimeMs)}`
                 : isTimeMode
                   ? startedAt
-                    ? `TIME LEFT ${formatDurationMs(remainingMs)}`
-                    : `TIME LIMIT: ${activeConfig.timeLimitSeconds}s (STARTS ON FIRST KEYSTROKE)`
+                    ? formatDurationMs(remainingMs)
+                    : `TIME LIMIT: ${activeConfig.timeLimitSeconds}s`
                   : startedAt
-                    ? `ELAPSED ${formatDurationMs(elapsedMs)}`
-                    : "TIMER STARTS ON FIRST KEYSTROKE"}
+                    ? formatDurationMs(elapsedMs)
+                    : session
+                      ? `${promptWordCount} WORDS · ${activeConfig.mode}`
+                      : "PREPARING…"}
             </span>
           </div>
+          {isFocusBlurred && (
+            <div className="flex items-center gap-3 text-text-secondary">
+              <span>
+                <strong className="text-neon-cyan">{Math.round(liveWpm)}</strong> WPM
+              </span>
+              <span>
+                <strong className="text-text-primary">{liveAccuracy.toFixed(0)}%</strong> ACC
+              </span>
+            </div>
+          )}
         </div>
 
         {session ? (
@@ -597,6 +588,8 @@ export function SinglePlayerView() {
               showProgressColors
               isFinished={Boolean(result)}
               isFocused={isInputFocused}
+              frameless
+              threeLineMode
               wrongWordRanges={localEval?.wrongWordRanges}
               onClick={focusPassageInput}
             />
@@ -605,39 +598,36 @@ export function SinglePlayerView() {
                 type="button"
                 tabIndex={-1}
                 onClick={focusPassageInput}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/40 bg-bg/90 px-2.5 py-1 font-mono text-[11px] text-neon-cyan hover:bg-neon-cyan/15"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/40 bg-bg/90 px-2.5 py-1 font-mono text-[11px] text-neon-cyan hover:bg-neon-cyan/15"
               >
-                Click the passage above to focus &amp; type directly
+                Click text to focus &amp; type directly
               </button>
             )}
           </div>
         ) : (
-          <div className="py-10 text-center font-mono text-xs text-text-muted">
+          <div className="flex h-[132px] items-center justify-center font-mono text-xs text-text-muted">
             Connecting to server prompt library…
           </div>
         )}
 
-        <div className="mt-4 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              data-testid="reload-text-button"
-              disabled={connectionState !== "connected" || starting}
-              onClick={handleReloadText}
-              title="Reload a fresh passage text (Tab + Enter)"
-              className="inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/50 bg-neon-cyan/10 px-3.5 py-2 font-mono text-xs font-medium text-neon-cyan transition-colors hover:bg-neon-cyan/20 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{starting ? "Reloading…" : "Reload Text"}</span>
-            </button>
-            <p className="text-xs text-text-muted">
-              Type directly over the text · Tab + Enter to reload · Mistyped words are marked
-              wrong and excluded from Net WPM
-            </p>
-          </div>
-
-          {pasteNotice && <p className="font-mono text-xs text-neon-yellow">{pasteNotice}</p>}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            data-testid="reload-text-button"
+            disabled={connectionState !== "connected" || starting}
+            onClick={handleReloadText}
+            title="Reload a fresh passage text (Tab + Enter)"
+            className="inline-flex items-center gap-1.5 rounded-sm border border-border/80 bg-surface/60 px-3 py-1.5 font-mono text-xs font-medium text-text-secondary transition-colors hover:border-neon-cyan/60 hover:text-neon-cyan disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{starting ? "Reloading…" : "Reload Text"}</span>
+          </button>
+          <p className="font-mono text-[11px] text-text-muted">
+            Tab + Enter to reload · Backspace allowed · Paste disabled
+          </p>
         </div>
+
+        {pasteNotice && <p className="mt-2 font-mono text-xs text-neon-yellow">{pasteNotice}</p>}
       </section>
 
       {/* Telemetry Strip */}

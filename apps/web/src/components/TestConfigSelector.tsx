@@ -15,6 +15,7 @@ interface TestConfigSelectorProps {
   disabled?: boolean;
   readOnly?: boolean;
   size?: "sm" | "md";
+  compact?: boolean;
 }
 
 export function TestConfigSelector({
@@ -23,8 +24,13 @@ export function TestConfigSelector({
   disabled = false,
   readOnly = false,
   size = "sm",
+  compact = false,
 }: TestConfigSelectorProps) {
-  const paddingClass = size === "md" ? "px-3.5 py-2 text-xs" : "px-2.5 py-1.5 text-xs";
+  const paddingClass = compact
+    ? "px-2 py-1 text-xs"
+    : size === "md"
+      ? "px-3.5 py-2 text-xs"
+      : "px-2.5 py-1.5 text-xs";
 
   if (readOnly || !onChange) {
     return (
@@ -56,8 +62,16 @@ export function TestConfigSelector({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Test mode and limit">
-      <div className="inline-flex rounded-sm border border-border bg-surface-raised p-0.5 font-mono">
+    <div
+      className={`flex items-center ${compact ? "flex-nowrap gap-1.5" : "flex-wrap gap-2"}`}
+      role="group"
+      aria-label="Test mode and limit"
+    >
+      <div
+        className={`inline-flex font-mono ${
+          compact ? "items-center gap-0.5" : "rounded-sm border border-border bg-surface-raised p-0.5"
+        }`}
+      >
         {(["WORDS", "TIME"] as const).map((modeOption) => {
           const active = value.mode === modeOption;
           return (
@@ -68,19 +82,21 @@ export function TestConfigSelector({
               disabled={disabled}
               data-testid={`mode-${modeOption.toLowerCase()}`}
               onClick={() => handleModeChange(modeOption)}
-              className={`rounded-sm px-2.5 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`rounded-sm px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                 active
-                  ? "bg-neon-cyan/20 font-semibold text-neon-cyan"
+                  ? "bg-neon-cyan/15 font-semibold text-neon-cyan"
                   : "text-text-muted hover:text-text-secondary"
               }`}
             >
-              {modeOption}
+              {compact ? modeOption.toLowerCase() : modeOption}
             </button>
           );
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 font-mono">
+      {compact && <span className="h-3.5 w-px bg-border" aria-hidden="true" />}
+
+      <div className={`flex items-center font-mono ${compact ? "flex-nowrap gap-1" : "flex-wrap gap-1.5"}`}>
         {value.mode === "WORDS"
           ? WORD_COUNT_OPTIONS.map((count) => {
               const active = value.wordCount === count;
@@ -92,13 +108,17 @@ export function TestConfigSelector({
                   disabled={disabled}
                   data-testid={`word-count-${count}`}
                   onClick={() => handleWordSelect(count)}
-                  className={`rounded-sm border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${paddingClass} ${
-                    active
-                      ? "border-neon-cyan/70 bg-neon-cyan/15 font-semibold text-neon-cyan"
-                      : "border-border bg-surface-raised text-text-secondary hover:border-text-muted hover:text-text-primary"
+                  className={`rounded-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${paddingClass} ${
+                    compact
+                      ? active
+                        ? "bg-neon-cyan/15 font-semibold text-neon-cyan"
+                        : "text-text-muted hover:text-text-primary"
+                      : active
+                        ? "border border-neon-cyan/70 bg-neon-cyan/15 font-semibold text-neon-cyan"
+                        : "border border-border bg-surface-raised text-text-secondary hover:border-text-muted hover:text-text-primary"
                   }`}
                 >
-                  {count} words
+                  {compact ? count : `${count} words`}
                 </button>
               );
             })
@@ -112,10 +132,14 @@ export function TestConfigSelector({
                   disabled={disabled}
                   data-testid={`time-limit-${sec}`}
                   onClick={() => handleTimeSelect(sec)}
-                  className={`rounded-sm border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${paddingClass} ${
-                    active
-                      ? "border-neon-cyan/70 bg-neon-cyan/15 font-semibold text-neon-cyan"
-                      : "border-border bg-surface-raised text-text-secondary hover:border-text-muted hover:text-text-primary"
+                  className={`rounded-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${paddingClass} ${
+                    compact
+                      ? active
+                        ? "bg-neon-cyan/15 font-semibold text-neon-cyan"
+                        : "text-text-muted hover:text-text-primary"
+                      : active
+                        ? "border border-neon-cyan/70 bg-neon-cyan/15 font-semibold text-neon-cyan"
+                        : "border border-border bg-surface-raised text-text-secondary hover:border-text-muted hover:text-text-primary"
                   }`}
                 >
                   {sec}s

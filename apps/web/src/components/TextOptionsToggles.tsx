@@ -8,17 +8,19 @@ interface TextOptionsTogglesProps {
   disabled?: boolean;
   readOnly?: boolean;
   size?: "sm" | "md";
+  compact?: boolean;
 }
 
 const MODIFIER_ITEMS: Array<{
   key: keyof TextOptions;
   symbol: string;
   label: string;
+  compactLabel: string;
   shortLabel: string;
 }> = [
-  { key: "punctuation", symbol: "@", label: "Punctuation", shortLabel: "PUNCT" },
-  { key: "capitals", symbol: "Aa", label: "Capitals", shortLabel: "CAPS" },
-  { key: "numbers", symbol: "#", label: "Numbers", shortLabel: "NUMS" },
+  { key: "punctuation", symbol: "@", label: "Punctuation", compactLabel: "punct", shortLabel: "PUNCT" },
+  { key: "capitals", symbol: "Aa", label: "Capitals", compactLabel: "caps", shortLabel: "CAPS" },
+  { key: "numbers", symbol: "#", label: "Numbers", compactLabel: "nums", shortLabel: "NUMS" },
 ];
 
 export function TextOptionsToggles({
@@ -27,11 +29,20 @@ export function TextOptionsToggles({
   disabled = false,
   readOnly = false,
   size = "sm",
+  compact = false,
 }: TextOptionsTogglesProps) {
-  const paddingClass = size === "md" ? "px-3.5 py-2 text-xs" : "px-2.5 py-1.5 text-xs";
+  const paddingClass = compact
+    ? "px-2 py-1 text-xs"
+    : size === "md"
+      ? "px-3.5 py-2 text-xs"
+      : "px-2.5 py-1.5 text-xs";
 
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Word modifiers">
+    <div
+      className={`flex items-center ${compact ? "flex-nowrap gap-1" : "flex-wrap gap-2"}`}
+      role="group"
+      aria-label="Word modifiers"
+    >
       {MODIFIER_ITEMS.map((item) => {
         const active = value[item.key];
         if (readOnly || !onChange) {
@@ -51,6 +62,32 @@ export function TextOptionsToggles({
                 {active ? "ON" : "OFF"}
               </span>
             </span>
+          );
+        }
+
+        if (compact) {
+          return (
+            <button
+              key={item.key}
+              type="button"
+              aria-pressed={active}
+              disabled={disabled}
+              data-testid={`toggle-${item.key}`}
+              onClick={() =>
+                onChange({
+                  ...value,
+                  [item.key]: !active,
+                })
+              }
+              className={`inline-flex items-center gap-1 rounded-sm px-2 py-1 font-mono text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                active
+                  ? "bg-neon-cyan/15 text-neon-cyan font-semibold hover:bg-neon-cyan/25"
+                  : "text-text-muted hover:text-text-secondary"
+              }`}
+            >
+              <span>{item.symbol}</span>
+              <span>{item.compactLabel}</span>
+            </button>
           );
         }
 

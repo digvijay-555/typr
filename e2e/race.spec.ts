@@ -286,8 +286,12 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
 
     try {
       const user = await registerInBrowser(page, "solo");
-      // Home screen (/) renders Single Player mode directly
+      // Home screen (/) renders decluttered Single Player mode directly (no header box, single-line filters, 3-line passage)
       await expect(page).toHaveURL("http://localhost:3000/");
+      await expect(page.getByText("Solo Time Trial & Practice")).toHaveCount(0);
+      const filterBarBox = await page.getByTestId("practice-filter-bar").boundingBox();
+      expect(filterBarBox).not.toBeNull();
+      expect(filterBarBox!.height).toBeLessThanOrEqual(52);
 
       await page.click('button:has-text("EASY")');
       const input = page.locator("#practice-typing-input");
@@ -296,6 +300,9 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       expect(practiceBox).not.toBeNull();
       expect(practiceBox!.width).toBeLessThanOrEqual(2);
       expect(practiceBox!.height).toBeLessThanOrEqual(2);
+      const threeLineBox = await page.getByTestId("three-line-passage").boundingBox();
+      expect(threeLineBox).not.toBeNull();
+      expect(Math.round(threeLineBox!.height)).toBe(132);
       await expect(page.getByTestId("practice-focus-blur")).toHaveCount(0);
 
       // Switch to 10 words + enable Numbers and disable Punctuation + Capitals in Single Player mode
@@ -319,11 +326,17 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
       expect((await readSoloPassage()).trim().split(/\s+/)).toHaveLength(10);
 
-      // Verify TIME mode options (15s / 30s / 60s) load long timed passages and reset back to 10 words cleanly
+      // Verify TIME mode options load long timed passages and 3-line window auto-scrolls typed lines upward
       await page.getByTestId("mode-time").click();
       await page.getByTestId("time-limit-15").click();
       await expect(page.getByTestId("practice-timer")).toContainText("TIME LIMIT: 15s");
       await expect.poll(async () => (await readSoloPassage()).trim().split(/\s+/).length).toBeGreaterThanOrEqual(90);
+      const longPromptPrefix = (await readSoloPassage()).slice(0, 90);
+      await page.getByTestId("three-line-passage").click();
+      await input.pressSequentially(longPromptPrefix, { delay: 22 });
+      await expect
+        .poll(() => page.getByTestId("three-line-passage").evaluate((el) => el.scrollTop))
+        .toBeGreaterThanOrEqual(40);
 
       await page.getByTestId("mode-words").click();
       await page.getByTestId("word-count-10").click();
