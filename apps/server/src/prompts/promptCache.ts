@@ -285,12 +285,18 @@ export async function popOrBuildPromptFromCache(params: {
   const futureTexts = batch.slice(1);
 
   if (redis && futureTexts.length > 0) {
-    await redis
+    const cachePush = redis
       .multi()
       .rpush(cacheKey, ...futureTexts.map((v) => JSON.stringify(v)))
       .expire(cacheKey, PROMPT_CACHE_TTL_SECONDS)
       .exec()
+      .then(() => undefined)
       .catch(() => undefined);
+    if (trackTask) {
+      trackTask(cachePush);
+    } else {
+      void cachePush;
+    }
   }
 
   return {

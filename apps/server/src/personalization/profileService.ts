@@ -139,13 +139,13 @@ export function computePersonalizationInsights(
   const weakKeys = [...allKeyStats]
     .filter((k) => k.key !== " " && (k.misses > 0 || k.weaknessScore >= 0.08))
     .sort((a, b) => b.weaknessScore - a.weaknessScore || b.misses - a.misses)
-    .slice(0, 8);
+    .slice(0, 12);
 
   const bigramBaselineLatency = computeBaselineLatency(doc.bigramStats);
   const weakBigrams: WeakBigramInsight[] = doc.bigramStats
     .filter((e) => e.attempts > 0 && (e.misses > 0 || scoreKeyWeakness(e, bigramBaselineLatency) >= 0.08))
     .map((e) => ({
-      bigram: e.bigram,
+      bigram: e.key,
       attempts: e.attempts,
       misses: e.misses,
       errorRatePercent: Number(((e.misses / e.attempts) * 100).toFixed(1)),
@@ -154,7 +154,7 @@ export function computePersonalizationInsights(
       weaknessScore: scoreKeyWeakness(e, bigramBaselineLatency),
     }))
     .sort((a, b) => b.weaknessScore - a.weaknessScore || b.misses - a.misses)
-    .slice(0, 8);
+    .slice(0, 12);
 
   const hasSufficientData = doc.totalKeystrokesAnalyzed >= SUFFICIENT_KEYSTROKES_THRESHOLD;
   const topTargets: string[] = [];
@@ -182,6 +182,7 @@ export function computePersonalizationInsights(
 export class TypingProfileService {
   private readonly activeRefills = new Map<string, Promise<void>>();
   private readonly pendingTasks = new Set<Promise<void>>();
+  private readonly pendingProfileWrites = new Map<string, Promise<void>>();
 
   constructor(
     private readonly db: Db,
@@ -196,8 +197,9 @@ export class TypingProfileService {
   }
 
   public async drainBackgroundTasks(): Promise<void> {
-    if (this.pendingTasks.size === 0) return;
-    await Promise.allSettled(Array.from(this.pendingTasks));
+    const all = [...Array.from(this.pendingTasks), ...Array.from(this.pendingProfileWrites.values())];
+    if (all.length === 0) return;
+    await Promise.allSettled(all);
   }
 
   private profileCacheKey(userId: string): string {
@@ -221,6 +223,11 @@ export class TypingProfileService {
   }
 
   public async getUserInsights(userId: string): Promise<PersonalizationInsights> {
+    const inflightWrite = this.pendingProfileWrites.get(userId);
+    if (inflightWrite) {
+      await inflightWrite.catch(() => undefined);
+    }
+
     if (this.redis) {
       try {
         const cached = await this.redis.get(this.profileCacheKey(userId));
@@ -248,6 +255,33 @@ export class TypingProfileService {
     }
 
     return insights;
+  }
+
+  public enqueueRunTelemetry(
+    userId: string,
+    telemetry?: RunKeystrokeTelemetry | null,
+  ): void {
+    if (!hasTelemetryData(telemetry) || !telemetry) {
+      return;
+    }
+
+    const previous = this.pendingProfileWrites.get(userId) ?? Promise.resolve();
+    const task = previous
+      .catch(() => undefined)
+      .then(() => this.recordRunTelemetry(userId, telemetry))
+      .then(() => undefined)
+      .catch((err) => {
+        logger.warn({ err, userId }, "Failed updating typing telemetry profile in background");
+      });
+
+    this.pendingProfileWrites.set(userId, task);
+    this.trackTask(
+      task.finally(() => {
+        if (this.pendingProfileWrites.get(userId) === task) {
+          this.pendingProfileWrites.delete(userId);
+        }
+      }),
+    );
   }
 
   public async recordRunTelemetry(

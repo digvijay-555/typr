@@ -409,7 +409,11 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       const firstSpaceIdx = promptText.indexOf(" ");
       expect(firstSpaceIdx).toBeGreaterThan(0);
       const wrongFirstChar = promptText[0] === "x" ? "z" : "x";
-      const inputWithMistake = `${wrongFirstChar}${promptText.slice(1)}`;
+      const wrongSecondChar = promptText[1] === "q" ? "k" : "q";
+      const inputWithMistake =
+        firstSpaceIdx >= 2
+          ? `${wrongFirstChar}${wrongSecondChar}${promptText.slice(2)}`
+          : `${wrongFirstChar}${promptText.slice(1)}`;
 
       await input.focus();
       await input.pressSequentially(inputWithMistake, { delay: 55 });
@@ -433,10 +437,7 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
 
       await page.goto("/profile");
       await expect(page.getByTestId("solo-analytics-view")).toBeVisible();
-      await expect(page.getByTestId("personalization-panel")).toBeVisible();
-      await expect(page.getByTestId("weak-keys-list")).toContainText(
-        promptText[0]!.toUpperCase(),
-      );
+      await expect(page.getByTestId("personalization-panel")).toHaveCount(0);
       await expect(page.getByTestId("solo-speed-chart")).toBeVisible();
       await expect(page.getByTestId("solo-accuracy-chart")).toBeVisible();
       await expect(page.getByTestId("solo-recent-table")).toContainText("EASY");
@@ -446,8 +447,22 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(page.getByTestId("multiplayer-analytics-view")).toBeVisible();
       await expect(page.getByTestId("multiplayer-speed-chart")).toBeVisible();
 
-      // Jump from Personalization panel straight into Adaptive Drill mode
-      await page.getByTestId("profile-tab-solo").click();
+      // Switch to Deeper Insights tab for missed keys, confusion pairs, visible bigrams, and heatmap
+      await page.getByTestId("profile-tab-insights").click();
+      await expect(page.getByTestId("deeper-insights-view")).toBeVisible();
+      await expect(page.getByTestId("personalization-panel")).toBeVisible();
+      await expect(page.getByTestId("weak-keys-list")).toContainText(
+        promptText[0]!.toUpperCase(),
+      );
+      await expect(page.getByTestId("all-key-breakdown-table")).toContainText(
+        promptText[0]!.toUpperCase(),
+      );
+      if (firstSpaceIdx >= 2 && /^[a-z]{2}$/i.test(promptText.slice(0, 2))) {
+        const expectedBigram = `${promptText[0]}${promptText[1]}`.toLowerCase();
+        await expect(page.getByTestId("weak-bigrams-list")).toContainText(expectedBigram);
+      }
+
+      // Jump from Deeper Insights panel straight into Adaptive Drill mode
       await page.getByTestId("practice-weak-keys-link").click();
       await page.waitForURL("**/?focus=adaptive");
       await expect(page.getByTestId("toggle-adaptive")).toHaveAttribute("aria-pressed", "true");

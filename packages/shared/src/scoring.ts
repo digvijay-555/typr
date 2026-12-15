@@ -99,7 +99,8 @@ export function evaluateTypingBuffer(promptText: string, input: string): TypingB
 
   let correctWordCharacters = 0;
   const wrongWordRanges: WordRange[] = [];
-  for (const word of extractWordRanges(promptText)) {
+  const words = extractWordRanges(promptText);
+  for (const word of words) {
     if (clamped.length <= word.start) {
       break;
     }
@@ -127,7 +128,19 @@ export function evaluateTypingBuffer(promptText: string, input: string): TypingB
   }
 
   const promptLen = Math.max(1, promptText.length);
-  const completed = promptText.length > 0 && clamped.length >= promptText.length;
+  let completed = promptText.length > 0 && clamped.length >= promptText.length;
+  if (!completed && words.length > 0 && clamped.length > 0) {
+    const lastWord = words[words.length - 1]!;
+    // Finish immediately if user typed into the final word incorrectly and hit Space to move past it
+    if (clamped.length > lastWord.start + 1 && clamped.endsWith(" ")) {
+      const typedLastSlice = clamped.slice(lastWord.start);
+      const expectedLastSlice = promptText.slice(lastWord.start, clamped.length);
+      if (typedLastSlice !== expectedLastSlice) {
+        completed = true;
+      }
+    }
+  }
+
   const progressPercent = completed
     ? 100
     : Number(((correctWordCharacters / promptLen) * 100).toFixed(2));

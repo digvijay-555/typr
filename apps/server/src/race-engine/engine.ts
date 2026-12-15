@@ -1081,14 +1081,7 @@ export class RaceEngine {
     if (this.typingProfileService) {
       for (const p of session.players.values()) {
         if (hasTelemetryData(p.telemetryAccumulator)) {
-          this.trackCacheTask(
-            this.typingProfileService
-              .recordRunTelemetry(p.userId, p.telemetryAccumulator)
-              .then(() => undefined)
-              .catch((err) => {
-                logger.warn({ err, userId: p.userId }, "Failed updating race telemetry profile");
-              }),
-          );
+          this.typingProfileService.enqueueRunTelemetry(p.userId, p.telemetryAccumulator);
         }
       }
     }

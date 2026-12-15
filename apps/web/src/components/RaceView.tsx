@@ -202,11 +202,23 @@ export function RaceView({
       bounded,
       activeRace.promptText,
     );
+    const nextEval = evaluateTypingBuffer(activeRace.promptText, bounded);
+    const activeRaceId = activeRace.raceId;
+    if (nextEval.completed && (!localFinish || localFinish.raceId !== activeRaceId)) {
+      setLocalFinish({
+        raceId: activeRaceId,
+        finishedAtServerEstimateMs: Date.now() + serverOffsetMs,
+        wpm: myServerPlayer?.wpm ?? 0,
+        grossWpm: myServerPlayer?.grossWpm ?? 0,
+        accuracy: myServerPlayer?.accuracy ?? 100,
+        correctCharacters: nextEval.correctWordCharacters,
+        incorrectCharacters: nextEval.currentIncorrectCount,
+      });
+    }
     setInputWarning(null);
     setPasteNotice(null);
     setTypedText(bounded);
 
-    const activeRaceId = activeRace.raceId;
     onSendInput(
       bounded,
       (ack) => {

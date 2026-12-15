@@ -255,6 +255,56 @@ describe("Personalization engine, word corpus, telemetry profiling, and adaptive
       expect(updatedPersRes.body.insights.totalKeystrokesAnalyzed).toBeGreaterThan(
         insights.totalKeystrokesAnalyzed,
       );
+
+      // Verify standby prefetching + auto-promotion on instant Reload typing
+      const prefetchAck = await new Promise<
+        { ok: true; session: PracticeStartResponse } | { ok: false; message: string }
+      >((resolve) => {
+        socket.emit(
+          "practice:start",
+          {
+            difficulty: "EASY",
+            practiceFocus: "STANDARD",
+            textOptions: { punctuation: false, capitals: false, numbers: false },
+            testConfig: { mode: "WORDS", timeLimitSeconds: 30, wordCount: 10 },
+            prefetch: true,
+          },
+          resolve,
+        );
+      });
+      expect(prefetchAck.ok).toBe(true);
+      if (!prefetchAck.ok) throw new Error(prefetchAck.message);
+
+      // Typing against prefetched runId auto-promotes standby session and finishes on last-word error + space
+      const pText = prefetchAck.session.promptText;
+      const lastSpace = pText.lastIndexOf(" ");
+      expect(lastSpace).toBeGreaterThan(0);
+      const wrongTail = `${pText[lastSpace + 1] === "z" ? "x" : "z"} `;
+      const typedWithLastErrorSpace = `${pText.slice(0, lastSpace + 1)}${wrongTail}`;
+
+      let prefetchSeq = 0;
+      let ackDone: PracticeInputAck | null = null;
+      for (let end = 10; end < typedWithLastErrorSpace.length + 10; end += 10) {
+        const slice = typedWithLastErrorSpace.slice(0, Math.min(end, typedWithLastErrorSpace.length));
+        prefetchSeq += 1;
+        await new Promise((r) => setTimeout(r, 150));
+        ackDone = await new Promise<PracticeInputAck>((resolve) => {
+          socket.emit(
+            "practice:input",
+            {
+              runId: prefetchAck.session.runId,
+              eventId: `prefetch-${prefetchSeq}`,
+              clientSequence: prefetchSeq,
+              input: slice,
+            },
+            resolve,
+          );
+        });
+        if (slice.length === typedWithLastErrorSpace.length) break;
+      }
+      expect(ackDone?.ok).toBe(true);
+      expect(ackDone?.finished).toBe(true);
+      expect(ackDone?.result).toBeDefined();
     } finally {
       await server.closeRealtime();
     }

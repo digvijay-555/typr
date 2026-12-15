@@ -65,6 +65,17 @@ describe("typing evaluation, scoring formulas, and deterministic ranking", () =>
     expect(exact.wrongWordRanges).toEqual([]);
     expect(exact.progressPercent).toBe(100);
     expect(exact.completed).toBe(true);
+
+    // Mistyping final word short and pressing Space ends immediately and marks last word wrong
+    const lastWordMistypedWithSpace = evaluateTypingBuffer(prompt, "hello wx ");
+    expect(lastWordMistypedWithSpace.completed).toBe(true);
+    expect(lastWordMistypedWithSpace.progressPercent).toBe(100);
+    expect(lastWordMistypedWithSpace.wrongWordRanges).toEqual([{ start: 6, end: 11 }]);
+    expect(lastWordMistypedWithSpace.correctWordCharacters).toBe(6);
+
+    // Accidental double space right before starting last word must NOT prematurely finish
+    const accidentalDoubleSpace = evaluateTypingBuffer(prompt, "hello  ");
+    expect(accidentalDoubleSpace.completed).toBe(false);
   });
 
   it("tracks attempted keystrokes across errors and corrections without inflating on backspace", () => {

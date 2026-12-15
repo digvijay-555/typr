@@ -85,6 +85,11 @@ export interface PracticeStartPayload {
   practiceFocus?: PracticeFocus;
   textOptions?: TextOptions;
   testConfig?: TestConfig;
+  prefetch?: boolean;
+}
+
+export interface PracticeActivatePayload {
+  runId: string;
 }
 
 export interface PracticeCompletedPayload {
@@ -166,6 +171,10 @@ export interface ClientToServerEvents {
         | { ok: true; session: PracticeStartResponse }
         | { ok: false; code: string; message: string },
     ) => void,
+  ) => void;
+  "practice:activate": (
+    payload: PracticeActivatePayload,
+    ack?: (res: BasicAck) => void,
   ) => void;
   "practice:input": (
     payload: PracticeInputPayload,

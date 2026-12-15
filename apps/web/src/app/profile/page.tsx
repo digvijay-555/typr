@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, Trophy, Zap } from "lucide-react";
+import { BarChart3, Keyboard, Trophy, Zap } from "lucide-react";
 import {
   formatTestConfigLabel,
   type MultiplayerProfileAnalytics,
@@ -22,11 +22,19 @@ import { TextOptionsSummary } from "@/components/TextOptionsToggles";
 import { useAuth } from "@/components/AuthProvider";
 import { ApiError, apiFetch } from "@/lib/api";
 
-type ProfileViewTab = "solo" | "multiplayer";
+type ProfileViewTab = "solo" | "multiplayer" | "insights";
 
 function ProfileContent() {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<ProfileViewTab>("solo");
+  const [activeTab, setActiveTab] = useState<ProfileViewTab>(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "insights" || tab === "multiplayer" || tab === "solo") {
+        return tab;
+      }
+    }
+    return "solo";
+  });
   const [solo, setSolo] = useState<SoloProfileAnalytics | null>(null);
   const [multi, setMulti] = useState<MultiplayerProfileAnalytics | null>(null);
   const [personalization, setPersonalization] = useState<PersonalizationInsights | null>(null);
@@ -49,7 +57,7 @@ function ProfileContent() {
         setMulti(multiRes.analytics);
         setPersonalization(persRes.insights);
         if (soloRes.analytics.totalRuns === 0 && multiRes.analytics.stats.totalRaces > 0) {
-          setActiveTab("multiplayer");
+          setActiveTab((cur) => (cur === "insights" ? cur : "multiplayer"));
         }
       })
       .catch((err) => {
@@ -211,6 +219,21 @@ function ProfileContent() {
             <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Multiplayer ({multi?.stats.totalRaces ?? 0})</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "insights"}
+            data-testid="profile-tab-insights"
+            onClick={() => setActiveTab("insights")}
+            className={`inline-flex items-center gap-1.5 rounded-sm px-4 py-2 transition-colors ${
+              activeTab === "insights"
+                ? "bg-neon-green/15 font-semibold text-neon-green border border-neon-green/60"
+                : "text-text-secondary hover:text-text-primary border border-transparent"
+            }`}
+          >
+            <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Deeper Insights ({personalization?.weakKeys.length ?? 0})</span>
+          </button>
         </div>
       </section>
 
@@ -291,9 +314,6 @@ function ProfileContent() {
               </div>
             </div>
           </section>
-
-          {/* Personalized Key & Bigram Weakness Analytics */}
-          <PersonalizationPanel insights={personalization} />
 
           {/* Single Player Speed & Accuracy Trend Graphs */}
           <div className="grid gap-6 lg:grid-cols-2">
@@ -605,6 +625,10 @@ function ProfileContent() {
           </section>
 
           <PreviousDatapointsSection priorPoints={priorMultiPills} noun="Multiplayer Race" />
+        </div>
+      ) : activeTab === "insights" ? (
+        <div className="space-y-6" data-testid="deeper-insights-view">
+          <PersonalizationPanel insights={personalization} />
         </div>
       ) : null}
     </div>

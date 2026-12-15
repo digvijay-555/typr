@@ -1,5 +1,6 @@
 import {
   practiceAbandonPayloadSchema,
+  practiceActivatePayloadSchema,
   practiceInputPayloadSchema,
   practiceStartPayloadSchema,
   raceInputPayloadSchema,
@@ -681,12 +682,27 @@ export class RealtimeGateway {
             parsed.data.textOptions,
             parsed.data.testConfig,
             parsed.data.practiceFocus,
+            Boolean(parsed.data.prefetch),
           );
           ack?.({ ok: true, session });
         } catch (err) {
           logger.error({ err, userId: user.id }, "practice:start failed");
           ack?.({ ok: false, code: "INTERNAL_ERROR", message: "Failed to start Single Player run" });
         }
+      });
+
+      socket.on("practice:activate", (rawPayload, ack) => {
+        const parsed = practiceActivatePayloadSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, code: "VALIDATION_ERROR", message: "Invalid runId" });
+          return;
+        }
+        if (!this.practiceService) {
+          ack?.({ ok: false, code: "UNAVAILABLE", message: "Single player engine unavailable" });
+          return;
+        }
+        const ok = this.practiceService.activateStandbyRun(user.id, parsed.data.runId);
+        ack?.(ok ? { ok: true } : { ok: false, code: "NOT_FOUND", message: "Standby run expired" });
       });
 
       socket.on("practice:input", async (rawPayload, ack) => {

@@ -201,6 +201,11 @@ export const practiceStartPayloadSchema = z.object({
   practiceFocus: practiceFocusSchema.optional(),
   textOptions: textOptionsSchema.optional(),
   testConfig: testConfigSchema.optional(),
+  prefetch: z.boolean().optional(),
+});
+
+export const practiceActivatePayloadSchema = z.object({
+  runId: uuidSchema,
 });
 
 export const practiceInputPayloadSchema = z.object({

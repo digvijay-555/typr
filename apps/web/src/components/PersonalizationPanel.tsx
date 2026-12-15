@@ -44,11 +44,19 @@ export function PersonalizationPanel({
     return map;
   }, [insights]);
 
+  const sortedMissedKeys = useMemo(() => {
+    if (!insights) return [];
+    return [...insights.allKeyStats]
+      .filter((k) => k.key !== " ")
+      .sort(
+        (a, b) =>
+          b.misses - a.misses || b.weaknessScore - a.weaknessScore || b.attempts - a.attempts,
+      );
+  }, [insights]);
+
   return (
-    <section
-      data-testid="personalization-panel"
-      className="space-y-5 rounded-md border border-border bg-surface p-6"
-    >
+    <div className="space-y-6" data-testid="personalization-panel">
+      <section className="space-y-5 rounded-md border border-border bg-surface p-6">
       <div className="flex flex-col justify-between gap-4 border-b border-border pb-4 sm:flex-row sm:items-center">
         <div>
           <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-neon-green">
@@ -189,33 +197,121 @@ export function PersonalizationPanel({
             </p>
           ) : (
             <ul className="mt-3 space-y-2 font-mono text-xs">
-              {insights.weakBigrams.slice(0, 6).map((item) => (
-                <li
-                  key={item.bigram}
-                  className="flex items-center justify-between gap-3 rounded-sm border border-border/70 bg-bg/50 px-3 py-2"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="inline-flex h-7 min-w-[36px] items-center justify-center rounded-sm border border-neon-cyan/50 bg-neon-cyan/15 px-2 font-bold tracking-wider text-neon-cyan">
-                      {item.bigram}
-                    </span>
-                    <div className="text-text-primary">
-                      {item.misses} miss{item.misses === 1 ? "" : "es"} / {item.attempts} tries
+              {insights.weakBigrams.slice(0, 8).map((item) => {
+                const firstChar = item.bigram?.[0] ? formatKeyLabel(item.bigram[0]) : "?";
+                const secondChar = item.bigram?.[1] ? formatKeyLabel(item.bigram[1]) : "?";
+                return (
+                  <li
+                    key={item.bigram}
+                    className="flex items-center justify-between gap-3 rounded-sm border border-border/70 bg-bg/50 px-3 py-2"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className="inline-flex items-center gap-1"
+                        title={`Combination "${item.bigram}"`}
+                      >
+                        <span className="inline-flex h-7 min-w-[26px] items-center justify-center rounded-sm border border-neon-cyan/50 bg-neon-cyan/15 px-1.5 font-bold text-neon-cyan">
+                          {firstChar}
+                        </span>
+                        <span className="text-[10px] text-text-muted">+</span>
+                        <span className="inline-flex h-7 min-w-[26px] items-center justify-center rounded-sm border border-neon-cyan/50 bg-neon-cyan/15 px-1.5 font-bold text-neon-cyan">
+                          {secondChar}
+                        </span>
+                        <span className="ml-1 font-mono text-[11px] lowercase text-text-secondary">
+                          ({item.bigram})
+                        </span>
+                      </div>
+                      <div className="text-text-primary">
+                        {item.misses} miss{item.misses === 1 ? "" : "es"} / {item.attempts} tries
+                      </div>
                     </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-semibold text-neon-yellow">
-                      {item.errorRatePercent.toFixed(1)}% err
+                    <div className="text-right">
+                      <div className="font-semibold text-neon-yellow">
+                        {item.errorRatePercent.toFixed(1)}% err
+                      </div>
+                      {item.avgLatencyMs !== null && (
+                        <div className="text-[11px] text-text-muted">{item.avgLatencyMs}ms avg</div>
+                      )}
                     </div>
-                    {item.avgLatencyMs !== null && (
-                      <div className="text-[11px] text-text-muted">{item.avgLatencyMs}ms avg</div>
-                    )}
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
       </div>
-    </section>
+      </section>
+
+      {/* Full Per-Key Misses & Latency Breakdown Table */}
+      <section
+        data-testid="all-key-breakdown-table"
+        className="rounded-md border border-border bg-surface p-6"
+      >
+        <div className="border-b border-border pb-3">
+          <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
+            Detailed Key Miss &amp; Speed Breakdown
+          </h3>
+          <p className="mt-0.5 text-xs text-text-muted">
+            Full per-key accuracy, recent weighted error rate (EMA), speed, and frequent mistyped
+            substitutions.
+          </p>
+        </div>
+
+        {sortedMissedKeys.length === 0 ? (
+          <p className="mt-4 text-xs text-text-muted">
+            Complete a run to populate detailed per-key accuracy and latency metrics.
+          </p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left font-mono text-xs">
+              <thead>
+                <tr className="border-b border-border text-text-muted">
+                  <th className="py-2 pr-4">Key</th>
+                  <th className="py-2 pr-4">Attempts</th>
+                  <th className="py-2 pr-4">Misses</th>
+                  <th className="py-2 pr-4">Error %</th>
+                  <th className="py-2 pr-4">Recent EMA %</th>
+                  <th className="py-2 pr-4">Avg Latency</th>
+                  <th className="py-2">Most Confused With</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedMissedKeys.map((row) => (
+                  <tr key={row.key} className="border-b border-border/60">
+                    <td className="py-2 pr-4 font-bold text-text-primary">
+                      <span className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-sm border border-border bg-surface-raised px-1.5">
+                        {formatKeyLabel(row.key)}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-4 text-text-secondary">{row.attempts}</td>
+                    <td
+                      className={`py-2 pr-4 font-semibold ${
+                        row.misses > 0 ? "text-danger" : "text-neon-green"
+                      }`}
+                    >
+                      {row.misses}
+                    </td>
+                    <td className="py-2 pr-4 text-text-primary">
+                      {row.errorRatePercent.toFixed(1)}%
+                    </td>
+                    <td className="py-2 pr-4 text-neon-yellow">
+                      {row.emaErrorRatePercent.toFixed(1)}%
+                    </td>
+                    <td className="py-2 pr-4 text-text-secondary">
+                      {row.avgLatencyMs !== null ? `${row.avgLatencyMs}ms` : "—"}
+                    </td>
+                    <td className="py-2 text-text-secondary">
+                      {row.topConfusion
+                        ? `'${formatKeyLabel(row.topConfusion.actual)}' (${row.topConfusion.count}x)`
+                        : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

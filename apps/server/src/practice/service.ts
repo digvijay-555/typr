@@ -140,6 +140,7 @@ export class PracticeService {
   private timedCompletedNotifier?: (userId: string, payload: PracticeCompletedPayload) => void;
 
   private readonly activeSessions = new Map<string, InternalSoloSession>();
+  private readonly standbySessions = new Map<string, InternalSoloSession>();
   private readonly lastPromptByUser = new Map<string, string>();
   private readonly pendingCacheTasks = new Set<Promise<void>>();
 
@@ -188,6 +189,7 @@ export class PracticeService {
       }
     }
     this.activeSessions.clear();
+    this.standbySessions.clear();
   }
 
   private sessionKey(userId: string): string {
@@ -250,8 +252,23 @@ export class PracticeService {
     }
   }
 
-  private async loadSession(userId: string): Promise<InternalSoloSession | null> {
+  private async loadSession(
+    userId: string,
+    expectedRunId?: string,
+  ): Promise<InternalSoloSession | null> {
     const local = this.activeSessions.get(userId);
+    if (local && (!expectedRunId || local.runId === expectedRunId)) {
+      return local;
+    }
+
+    if (expectedRunId) {
+      const standby = this.standbySessions.get(userId);
+      if (standby && standby.runId === expectedRunId) {
+        this.activateStandbyRun(userId, expectedRunId);
+        return this.activeSessions.get(userId) ?? null;
+      }
+    }
+
     if (local) return local;
     if (!this.redis) return null;
 
@@ -305,17 +322,38 @@ export class PracticeService {
     await this.redis.del(...keys).catch(() => undefined);
   }
 
+  public activateStandbyRun(userId: string, runId: string): boolean {
+    const standby = this.standbySessions.get(userId);
+    if (!standby || standby.runId !== runId) {
+      const active = this.activeSessions.get(userId);
+      return Boolean(active && active.runId === runId);
+    }
+    const existing = this.activeSessions.get(userId);
+    if (existing?.timeLimitTimer) {
+      clearTimeout(existing.timeLimitTimer);
+      existing.timeLimitTimer = null;
+    }
+    this.standbySessions.delete(userId);
+    this.activeSessions.set(userId, standby);
+    this.trackCacheTask(this.saveSessionToRedis(standby));
+    return true;
+  }
+
   public async startPracticeRun(
     user: { id: string; username: string },
     difficulty: Difficulty,
     textOptionsInput?: TextOptions,
     testConfigInput?: TestConfig,
     practiceFocus: PracticeFocus = "STANDARD",
+    prefetch = false,
   ): Promise<PracticeStartResponse> {
-    const existing = this.activeSessions.get(user.id);
+    const existing = prefetch ? undefined : this.activeSessions.get(user.id);
     if (existing?.timeLimitTimer) {
       clearTimeout(existing.timeLimitTimer);
       existing.timeLimitTimer = null;
+    }
+    if (!prefetch) {
+      this.standbySessions.delete(user.id);
     }
 
     const textOptions = textOptionsInput ?? getDefaultTextOptions(difficulty);
@@ -382,8 +420,12 @@ export class PracticeService {
       recordedTelemetryIndices: new Set(),
     };
 
-    this.activeSessions.set(user.id, session);
-    await this.saveSessionToRedis(session);
+    if (prefetch) {
+      this.standbySessions.set(user.id, session);
+    } else {
+      this.activeSessions.set(user.id, session);
+      this.trackCacheTask(this.saveSessionToRedis(session));
+    }
 
     logger.info(
       {
@@ -447,7 +489,7 @@ export class PracticeService {
       };
     };
 
-    const session = await this.loadSession(user.id);
+    const session = await this.loadSession(user.id, payload.runId);
     if (!session || session.runId !== payload.runId) {
       return failAck("No matching active Single Player run found.");
     }
@@ -553,7 +595,7 @@ export class PracticeService {
       isFinal: false,
     });
 
-    await this.saveSessionToRedis(session);
+    this.trackCacheTask(this.saveSessionToRedis(session));
 
     const ack: PracticeInputAck = {
       ok: true,
@@ -701,17 +743,6 @@ export class PracticeService {
     const { soloRuns } = getCollections(this.db);
 
     const isAdaptive = session.practiceFocus === "ADAPTIVE";
-    const previousBest = isAdaptive
-      ? null
-      : await soloRuns.findOne(
-          {
-            userId: session.userId,
-            difficulty: session.difficulty,
-            practiceFocus: { $ne: "ADAPTIVE" },
-          },
-          { sort: { netWpm: -1, accuracy: -1, completionTimeMs: 1 } },
-        );
-
     const createdAt = new Date(opts.completedAt);
     const doc: SoloRunDoc = {
       _id: session.runId,
@@ -733,17 +764,27 @@ export class PracticeService {
       createdAt,
     };
 
-    await soloRuns.insertOne(doc);
-    await this.clearSession(session.userId);
-    await this.typingProfileService
-      .recordRunTelemetry(session.userId, session.telemetryAccumulator)
-      .catch((err) => {
-        logger.warn({ err, userId: session.userId }, "Failed updating typing telemetry profile");
-      });
+    const [previousBest] = await Promise.all([
+      isAdaptive
+        ? Promise.resolve(null)
+        : soloRuns.findOne(
+            {
+              _id: { $ne: session.runId },
+              userId: session.userId,
+              difficulty: session.difficulty,
+              practiceFocus: { $ne: "ADAPTIVE" },
+            },
+            { sort: { netWpm: -1, accuracy: -1, completionTimeMs: 1 } },
+          ),
+      soloRuns.insertOne(doc),
+      this.clearSession(session.userId),
+      !isAdaptive ? this.invalidateLeaderboardCache(session.difficulty) : Promise.resolve(),
+    ]);
+
+    this.typingProfileService.enqueueRunTelemetry(session.userId, session.telemetryAccumulator);
 
     let globalRank: number | null = null;
     if (!isAdaptive) {
-      await this.invalidateLeaderboardCache(session.difficulty);
       const board = await this.getGlobalLeaderboard("ALL", session.userId, "ALL");
       globalRank = board.yourEntry?.rank ?? null;
     }
@@ -888,14 +929,17 @@ export class PracticeService {
       updatedAt = new Date().toISOString();
 
       if (this.redis) {
-        await this.redis
-          .set(
-            this.leaderboardKey(filter, modeFilter),
-            JSON.stringify({ entries: rankedEntries, updatedAt }),
-            "EX",
-            LEADERBOARD_CACHE_TTL_SECONDS,
-          )
-          .catch(() => undefined);
+        this.trackCacheTask(
+          this.redis
+            .set(
+              this.leaderboardKey(filter, modeFilter),
+              JSON.stringify({ entries: rankedEntries, updatedAt }),
+              "EX",
+              LEADERBOARD_CACHE_TTL_SECONDS,
+            )
+            .then(() => undefined)
+            .catch(() => undefined),
+        );
       }
     }
 

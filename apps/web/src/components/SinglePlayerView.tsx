@@ -45,6 +45,15 @@ function formatDurationMs(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}.${tenths}`;
 }
 
+function makeFilterKey(
+  difficulty: Difficulty,
+  options: TextOptions,
+  config: TestConfig,
+  focus: PracticeFocus,
+): string {
+  return `${difficulty}|p${options.punctuation ? 1 : 0}|c${options.capitals ? 1 : 0}|n${options.numbers ? 1 : 0}|${config.mode}:${config.timeLimitSeconds}:${config.wordCount}|${focus}`;
+}
+
 export function SinglePlayerView() {
   const { user } = useAuth();
   const [difficulty, setDifficulty] = useState<Difficulty>("MEDIUM");
@@ -61,6 +70,7 @@ export function SinglePlayerView() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [liveWpm, setLiveWpm] = useState(0);
   const [liveAccuracy, setLiveAccuracy] = useState(100);
+  const [localFinishedElapsedMs, setLocalFinishedElapsedMs] = useState<number | null>(null);
   const [result, setResult] = useState<SoloRunResult | null>(null);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +85,9 @@ export function SinglePlayerView() {
   if (!telemetryTrackerRef.current) {
     telemetryTrackerRef.current = new ClientKeystrokeTelemetryTracker();
   }
+  const standbyRef = useRef<{ filterKey: string; session: PracticeStartResponse } | null>(null);
+  const prefetchKeyRef = useRef<string | null>(null);
+  const firstKeystrokePerfRef = useRef<number | null>(null);
   const hasAutoStartedRef = useRef(false);
   const hasCustomModifiersRef = useRef(false);
 
@@ -157,27 +170,90 @@ export function SinglePlayerView() {
     }
   }, [storageKey]);
 
+  const prefetchNextStandby = useCallback(
+    (
+      targetDiff: Difficulty,
+      targetOptions: TextOptions,
+      targetConfig: TestConfig,
+      targetFocus: PracticeFocus,
+    ) => {
+      const sock = socketRef.current;
+      if (!sock || !sock.connected) return;
+      const filterKey = makeFilterKey(targetDiff, targetOptions, targetConfig, targetFocus);
+      if (standbyRef.current?.filterKey === filterKey || prefetchKeyRef.current === filterKey) {
+        return;
+      }
+      prefetchKeyRef.current = filterKey;
+      sock.emit(
+        "practice:start",
+        {
+          difficulty: targetDiff,
+          practiceFocus: targetFocus,
+          textOptions: targetOptions,
+          testConfig: targetConfig,
+          prefetch: true,
+        },
+        (ack) => {
+          if (prefetchKeyRef.current === filterKey) {
+            prefetchKeyRef.current = null;
+          }
+          if (ack.ok) {
+            standbyRef.current = { filterKey, session: ack.session };
+          }
+        },
+      );
+    },
+    [],
+  );
+
   const startNewRun = useCallback(
     (
       targetDiff: Difficulty,
       targetOptions: TextOptions,
       targetConfig: TestConfig,
       targetFocus: PracticeFocus,
-      currentSessionId?: string,
+      allowStandbySwap = false,
     ) => {
       const sock = socketRef.current;
       if (!sock || !sock.connected) return;
       hasAutoStartedRef.current = true;
+      const filterKey = makeFilterKey(targetDiff, targetOptions, targetConfig, targetFocus);
 
-      if (currentSessionId) {
-        sock.emit("practice:abandon", { runId: currentSessionId });
+      if (allowStandbySwap && standbyRef.current?.filterKey === filterKey) {
+        const nextSession = standbyRef.current.session;
+        standbyRef.current = null;
+
+        activeRunIdRef.current = nextSession.runId;
+        telemetryTrackerRef.current?.reset();
+        firstKeystrokePerfRef.current = null;
+        setStarting(false);
+        setError(null);
+        setPasteNotice(null);
+        setLocalFinishedElapsedMs(null);
+        setResult(null);
+        setTypedText("");
+        setStartedAt(null);
+        setEndsAt(null);
+        setLiveWpm(0);
+        setLiveAccuracy(100);
+        clientSeqRef.current = 0;
+        setServerOffsetMs(nextSession.issuedAt - Date.now());
+        setSession(nextSession);
+
+        sock.emit("practice:activate", { runId: nextSession.runId });
+        prefetchNextStandby(targetDiff, targetOptions, targetConfig, targetFocus);
+        return;
       }
 
+      standbyRef.current = null;
+      prefetchKeyRef.current = null;
       activeRunIdRef.current = null;
       telemetryTrackerRef.current?.reset();
+      firstKeystrokePerfRef.current = null;
       setStarting(true);
       setError(null);
       setPasteNotice(null);
+      setLocalFinishedElapsedMs(null);
       setResult(null);
       setTypedText("");
       setStartedAt(null);
@@ -203,10 +279,11 @@ export function SinglePlayerView() {
           activeRunIdRef.current = ack.session.runId;
           setServerOffsetMs(ack.session.issuedAt - Date.now());
           setSession(ack.session);
+          prefetchNextStandby(targetDiff, targetOptions, targetConfig, targetFocus);
         },
       );
     },
-    [],
+    [prefetchNextStandby],
   );
 
   useEffect(() => {
@@ -261,14 +338,14 @@ export function SinglePlayerView() {
 
   // Timer ticks only while actively typing (after first keystroke and before completion)
   useEffect(() => {
-    if (!startedAt || result) {
+    if (!startedAt || result || localFinishedElapsedMs !== null) {
       return;
     }
     const timer = setInterval(() => {
       setNowMs(Date.now());
     }, 80);
     return () => clearInterval(timer);
-  }, [startedAt, result]);
+  }, [startedAt, result, localFinishedElapsedMs]);
 
   const activeConfig = session?.testConfig ?? testConfig;
   const isTimeMode = activeConfig.mode === "TIME";
@@ -276,17 +353,18 @@ export function SinglePlayerView() {
 
   const elapsedMs = useMemo(() => {
     if (result) return result.completionTimeMs;
+    if (localFinishedElapsedMs !== null) return localFinishedElapsedMs;
     if (!startedAt) return 0;
     return Math.max(0, nowMs + serverOffsetMs - startedAt);
-  }, [result, startedAt, nowMs, serverOffsetMs]);
+  }, [result, localFinishedElapsedMs, startedAt, nowMs, serverOffsetMs]);
 
   const remainingMs = useMemo(() => {
     if (!isTimeMode) return 0;
-    if (result) return 0;
+    if (result || localFinishedElapsedMs !== null) return 0;
     if (!startedAt) return timeLimitMs;
     const targetEnd = endsAt ?? startedAt + timeLimitMs;
     return Math.max(0, targetEnd - (nowMs + serverOffsetMs));
-  }, [isTimeMode, result, startedAt, timeLimitMs, endsAt, nowMs, serverOffsetMs]);
+  }, [isTimeMode, result, localFinishedElapsedMs, startedAt, timeLimitMs, endsAt, nowMs, serverOffsetMs]);
 
   const localEval = useMemo(() => {
     if (!session) return null;
@@ -306,42 +384,57 @@ export function SinglePlayerView() {
     setPracticeFocus("STANDARD");
     setTextOptions(nextOptions);
     persistSettings(nextDiff, nextOptions, hasCustomModifiersRef.current, testConfig, "STANDARD");
-    startNewRun(nextDiff, nextOptions, testConfig, "STANDARD", result ? undefined : session?.runId);
+    startNewRun(nextDiff, nextOptions, testConfig, "STANDARD", false);
   };
 
   const handleToggleAdaptive = () => {
     const nextFocus: PracticeFocus = practiceFocus === "ADAPTIVE" ? "STANDARD" : "ADAPTIVE";
     setPracticeFocus(nextFocus);
     persistSettings(difficulty, textOptions, hasCustomModifiersRef.current, testConfig, nextFocus);
-    startNewRun(difficulty, textOptions, testConfig, nextFocus, result ? undefined : session?.runId);
+    startNewRun(difficulty, textOptions, testConfig, nextFocus, false);
   };
 
   const handleChangeTextOptions = (nextOptions: TextOptions) => {
     hasCustomModifiersRef.current = true;
     setTextOptions(nextOptions);
     persistSettings(difficulty, nextOptions, true, testConfig, practiceFocus);
-    startNewRun(difficulty, nextOptions, testConfig, practiceFocus, result ? undefined : session?.runId);
+    startNewRun(difficulty, nextOptions, testConfig, practiceFocus, false);
   };
 
   const handleChangeTestConfig = (nextConfig: TestConfig) => {
     setTestConfig(nextConfig);
     persistSettings(difficulty, textOptions, hasCustomModifiersRef.current, nextConfig, practiceFocus);
-    startNewRun(difficulty, textOptions, nextConfig, practiceFocus, result ? undefined : session?.runId);
+    startNewRun(difficulty, textOptions, nextConfig, practiceFocus, false);
   };
 
   const handleReloadText = () => {
-    startNewRun(difficulty, textOptions, testConfig, practiceFocus, result ? undefined : session?.runId);
+    startNewRun(difficulty, textOptions, testConfig, practiceFocus, true);
   };
 
   const handleInputChange = (nextVal: string) => {
-    if (!session || result || starting || !socketRef.current) return;
+    if (!session || result || localFinishedElapsedMs !== null || starting || !socketRef.current) {
+      return;
+    }
 
     const bounded = nextVal.slice(0, session.promptCharacterCount);
+    if (firstKeystrokePerfRef.current === null && bounded.length > 0) {
+      firstKeystrokePerfRef.current = performance.now();
+    }
+
     const telemetryDelta = telemetryTrackerRef.current?.recordChange(
       typedText,
       bounded,
       session.promptText,
     );
+    const nextEval = evaluateTypingBuffer(session.promptText, bounded);
+    if (nextEval.completed) {
+      const frozenElapsed =
+        firstKeystrokePerfRef.current !== null
+          ? Math.max(1, Math.round(performance.now() - firstKeystrokePerfRef.current))
+          : 1;
+      setLocalFinishedElapsedMs(frozenElapsed);
+    }
+
     setError(null);
     setPasteNotice(null);
     setTypedText(bounded);
@@ -362,6 +455,7 @@ export function SinglePlayerView() {
       (ack) => {
         setServerOffsetMs(ack.serverTimestamp - Date.now());
         if (!ack.ok) {
+          setLocalFinishedElapsedMs(null);
           if (ack.error) setError(ack.error);
           return;
         }
@@ -393,13 +487,14 @@ export function SinglePlayerView() {
   };
 
   const focusPassageInput = () => {
-    if (session && !result && !starting) {
+    if (session && !result && localFinishedElapsedMs === null && !starting) {
       textareaRef.current?.focus();
     }
   };
 
+  const isRunCompleted = Boolean(result) || localFinishedElapsedMs !== null;
   const isFocusBlurred = Boolean(
-    session && !result && !starting && (typedText.length > 0 || startedAt !== null),
+    session && !isRunCompleted && !starting && (typedText.length > 0 || startedAt !== null),
   );
 
   return (
@@ -537,7 +632,7 @@ export function SinglePlayerView() {
                 <button
                   type="button"
                   onClick={() =>
-                    startNewRun(difficulty, textOptions, testConfig, practiceFocus)
+                    startNewRun(difficulty, textOptions, testConfig, practiceFocus, true)
                   }
                   className="inline-flex items-center gap-2 rounded-sm border border-neon-cyan/70 bg-neon-cyan/15 px-4 py-2 text-sm font-semibold text-neon-cyan hover:bg-neon-cyan/25"
                 >
@@ -545,7 +640,7 @@ export function SinglePlayerView() {
                   <span>Play Again</span>
                 </button>
                 <Link
-                  href="/profile"
+                  href="/profile?tab=insights"
                   className="inline-flex items-center gap-2 rounded-sm border border-border bg-surface-raised px-4 py-2 text-sm font-medium text-text-primary hover:border-neon-green/50"
                 >
                   <Zap className="h-4 w-4 text-neon-green" aria-hidden="true" />
@@ -575,14 +670,14 @@ export function SinglePlayerView() {
               <span
                 data-testid="practice-timer"
                 className={
-                  result
+                  isRunCompleted
                     ? "font-semibold text-success"
                     : startedAt
                       ? "font-semibold text-neon-cyan"
                       : "text-text-muted"
                 }
               >
-                {result
+                {isRunCompleted
                   ? "FINISH TIME"
                   : isTimeMode
                     ? startedAt
@@ -597,7 +692,7 @@ export function SinglePlayerView() {
               <span
                 data-testid="practice-timer-value"
                 className={`text-xl font-semibold ${
-                  result ? "text-success" : startedAt ? "text-neon-cyan" : "text-text-secondary"
+                  isRunCompleted ? "text-success" : startedAt ? "text-neon-cyan" : "text-text-secondary"
                 }`}
               >
                 {formatDurationMs(
@@ -646,7 +741,7 @@ export function SinglePlayerView() {
                 onBlur={() => setIsInputFocused(false)}
                 onPaste={handlePaste}
                 onDrop={handleDrop}
-                disabled={!session || Boolean(result) || starting}
+                disabled={!session || isRunCompleted || starting}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
@@ -657,14 +752,14 @@ export function SinglePlayerView() {
                 promptText={session.promptText}
                 typedText={typedText}
                 showProgressColors
-                isFinished={Boolean(result)}
+                isFinished={isRunCompleted}
                 isFocused={isInputFocused}
                 frameless
                 threeLineMode
                 wrongWordRanges={localEval?.wrongWordRanges}
                 onClick={focusPassageInput}
               />
-              {!result && !isInputFocused && !starting && (
+              {!isRunCompleted && !isInputFocused && !starting && (
                 <button
                   type="button"
                   tabIndex={-1}
