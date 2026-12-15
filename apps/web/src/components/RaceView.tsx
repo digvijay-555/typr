@@ -66,6 +66,7 @@ export function RaceView({
   const [inputWarning, setInputWarning] = useState<string | null>(null);
   const [localFinish, setLocalFinish] = useState<LocalFinishState | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isInputFocused, setIsInputFocused] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Sync local input strictly when server snapshot hydrates accepted progress on reconnect/start
@@ -390,8 +391,28 @@ export function RaceView({
   const myLiveRank = sortedPlayers.findIndex((p) => p.userId === currentUserId) + 1;
   const remainingActiveRacers = activeRace.players.filter((p) => p.status !== "finished").length;
 
+  const isFocusBlurred =
+    currentUserRole === "PLAYER" &&
+    snapshot.status === "RUNNING" &&
+    !isFinished &&
+    typedText.length > 0;
+
+  const focusRaceInput = () => {
+    if (currentUserRole === "PLAYER" && snapshot.status === "RUNNING" && !isFinished) {
+      textareaRef.current?.focus();
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {isFocusBlurred && (
+        <div
+          data-testid="race-focus-blur"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-30 bg-bg/80 backdrop-blur-md transition-opacity duration-200"
+        />
+      )}
+
       {/* Countdown Banner */}
       {snapshot.status === "COUNTDOWN" && (
         <section
@@ -446,7 +467,14 @@ export function RaceView({
       )}
 
       {/* Typing Passage Panel (Dominant Visual Focus) */}
-      <section className="rounded-md border border-border bg-surface p-6">
+      <section
+        data-testid="race-typing-surface"
+        className={`rounded-md border bg-surface p-6 transition-all ${
+          isFocusBlurred
+            ? "relative z-40 border-neon-cyan/50 shadow-[0_0_40px_rgba(0,0,0,0.75)]"
+            : "border-border"
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
@@ -456,72 +484,92 @@ export function RaceView({
             </span>
             <TestConfigBadge config={activeTestConfig} />
           </div>
-          <span
-            data-testid="race-timer-header"
-            className={`font-mono text-xs ${isFinished ? "text-success" : "text-neon-cyan"}`}
-          >
-            {snapshot.status === "RUNNING"
-              ? isFinished
-                ? `FINISHED IN ${formatDurationMs(elapsedRaceMs)}`
-                : isTimeMode
-                  ? `TIME LEFT ${formatDurationMs(remainingRaceMs)}`
-                  : `ELAPSED ${formatDurationMs(elapsedRaceMs)}`
-              : "STANDBY"}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+            {isFocusBlurred && (
+              <span className="text-text-secondary">
+                <strong className="text-neon-cyan">{Math.round(displayWpm)}</strong> WPM ·{" "}
+                <strong className="text-text-primary">{displayAccuracy.toFixed(0)}%</strong> ·{" "}
+                <strong className="text-neon-green">#{Math.max(1, myLiveRank)}</strong>
+              </span>
+            )}
+            <span
+              data-testid="race-timer-header"
+              className={isFinished ? "text-success" : "text-neon-cyan"}
+            >
+              {snapshot.status === "RUNNING"
+                ? isFinished
+                  ? `FINISHED IN ${formatDurationMs(elapsedRaceMs)}`
+                  : isTimeMode
+                    ? `TIME LEFT ${formatDurationMs(remainingRaceMs)}`
+                    : `ELAPSED ${formatDurationMs(elapsedRaceMs)}`
+                : "STANDBY"}
+            </span>
+          </div>
         </div>
 
         {snapshot.status === "COUNTDOWN" ? (
           <div className="py-8 text-center font-mono text-sm text-text-muted">
             Waiting for server start signal…
           </div>
-        ) : (
-          <PassageDisplay
-            promptText={activeRace.promptText}
-            typedText={typedText}
-            showProgressColors={currentUserRole === "PLAYER"}
-            isFinished={isFinished}
-            wrongWordRanges={localEval?.wrongWordRanges}
-            onClick={() => {
-              if (currentUserRole === "PLAYER" && snapshot.status === "RUNNING" && !isFinished) {
-                textareaRef.current?.focus();
-              }
-            }}
-          />
-        )}
-
-        {/* Real Input Surface — Player Only */}
-        {currentUserRole === "PLAYER" ? (
-          <div className="mt-4 space-y-2">
+        ) : currentUserRole === "PLAYER" ? (
+          <div className="relative" onClick={focusRaceInput}>
             <label htmlFor="race-typing-input" className="sr-only">
-              Type the race passage here
+              Type directly over the race passage
             </label>
             <textarea
               id="race-typing-input"
               ref={textareaRef}
               value={typedText}
               onChange={(e) => handleInputChange(e.target.value)}
+              onFocus={() => setIsInputFocused(true)}
+              onBlur={() => setIsInputFocused(false)}
               onPaste={handlePaste}
               onDrop={handleDrop}
               disabled={snapshot.status !== "RUNNING" || isFinished}
-              rows={2}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}
-              placeholder={
-                snapshot.status === "COUNTDOWN"
-                  ? "Input unlocks when countdown finishes…"
-                  : isFinished
-                    ? "Passage completed! Timer stopped — waiting for remaining racers…"
-                    : "Start typing the passage above…"
-              }
-              className="w-full resize-none rounded-sm border border-border bg-bg px-4 py-3 font-mono text-sm text-text-primary placeholder:text-text-muted focus:border-neon-cyan disabled:cursor-not-allowed disabled:opacity-60"
+              className="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden opacity-[0.001] outline-none"
             />
+            <PassageDisplay
+              promptText={activeRace.promptText}
+              typedText={typedText}
+              showProgressColors
+              isFinished={isFinished}
+              isFocused={isInputFocused}
+              wrongWordRanges={localEval?.wrongWordRanges}
+              onClick={focusRaceInput}
+            />
+            {!isFinished && !isInputFocused && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={focusRaceInput}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/40 bg-bg/90 px-2.5 py-1 font-mono text-[11px] text-neon-cyan hover:bg-neon-cyan/15"
+              >
+                Click the passage above to focus &amp; type directly
+              </button>
+            )}
+          </div>
+        ) : (
+          <PassageDisplay
+            promptText={activeRace.promptText}
+            typedText={typedText}
+            showProgressColors={false}
+            isFinished={isFinished}
+            isFocused={false}
+            wrongWordRanges={localEval?.wrongWordRanges}
+          />
+        )}
 
+        {/* Race Controls & Status — Player Only */}
+        {currentUserRole === "PLAYER" ? (
+          <div className="mt-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-text-muted">
-                Paste disabled in competitive races · Backspace allowed · Mistyped words are marked
-                wrong and excluded from Net WPM
+                Type directly over the text · Paste disabled · Backspace allowed · Mistyped words
+                are marked wrong and excluded from Net WPM
               </span>
               {isFinished && (
                 <span className="inline-flex items-center gap-1 font-mono text-success">

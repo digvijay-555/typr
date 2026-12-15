@@ -140,6 +140,7 @@ export class RaceEngine {
   private readonly activeRaces = new Map<string, RoomRaceSession>();
   private readonly lastPromptIdByRoom = new Map<string, string>();
   private readonly lastCompletedByRoom = new Map<string, RaceCompletedPayload>();
+  private readonly pendingCacheTasks = new Set<Promise<void>>();
 
   constructor(
     private readonly db: Db,
@@ -177,6 +178,18 @@ export class RaceEngine {
       accuracy: p.accuracy,
       finishedAt: p.finishedAt,
     };
+  }
+
+  private trackCacheTask = (p: Promise<void>): void => {
+    this.pendingCacheTasks.add(p);
+    void p.finally(() => {
+      this.pendingCacheTasks.delete(p);
+    });
+  };
+
+  public async drainBackgroundTasks(): Promise<void> {
+    if (this.pendingCacheTasks.size === 0) return;
+    await Promise.allSettled(Array.from(this.pendingCacheTasks));
   }
 
   private toRedisCheckpoint(p: InternalRacePlayer): RedisPlayerCheckpoint {
@@ -286,11 +299,13 @@ export class RaceEngine {
     try {
       selectedPrompt = await selectPromptForConfig({
         db: this.db,
+        redis: this.redisStore?.getClient(),
         difficulty: room.difficulty,
         textOptions,
         testConfig,
         lastPromptId: this.lastPromptIdByRoom.get(roomId),
         seed: raceId,
+        trackTask: this.trackCacheTask,
       });
       this.lastPromptIdByRoom.set(roomId, selectedPrompt.primaryPromptId);
     } catch (err) {

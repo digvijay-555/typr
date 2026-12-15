@@ -107,6 +107,12 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       const p2Input = p2Page.locator("#race-typing-input");
       await expect(hostInput).toBeEnabled({ timeout: 10_000 });
       await expect(p2Input).toBeEnabled({ timeout: 10_000 });
+      const raceInputBox = await hostInput.boundingBox();
+      expect(raceInputBox).not.toBeNull();
+      expect(raceInputBox!.width).toBeLessThanOrEqual(2);
+      expect(raceInputBox!.height).toBeLessThanOrEqual(2);
+      await expect(hostPage.getByTestId("race-focus-blur")).toHaveCount(0);
+      await expect(specPage.getByTestId("race-focus-blur")).toHaveCount(0);
       await expect(specPage.getByText("SPECTATOR MODE — READ-ONLY LIVE TELEMETRY")).toBeVisible();
       await expect(specPage.locator("#race-typing-input")).toHaveCount(0);
 
@@ -128,12 +134,14 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       });
       await expect(hostPage.getByText("Paste is disabled in competitive races.")).toBeVisible();
 
-      // Host types partial text -> P2 & Spectator see Host's live progress update without refreshing
+      // Host types directly over passage -> background blurs on first key press (Spectator unaffected)
       const hostPrefix = promptText.slice(0, 28);
       const expectedHostPct = `${Number(((hostPrefix.length / promptText.length) * 100).toFixed(2)).toFixed(0)}%`;
-      await hostInput.focus();
-      await hostInput.press("End");
+      await hostPage.locator("section:has-text('THE PASSAGE') div.select-none").click();
+      await expect(hostInput).toBeFocused();
       await hostInput.pressSequentially(hostPrefix, { delay: 30 });
+      await expect(hostPage.getByTestId("race-focus-blur")).toBeVisible();
+      await expect(specPage.getByTestId("race-focus-blur")).toHaveCount(0);
       await expect(p2Page.locator(`li:has-text("${hostUser.username}") span.w-12`)).toHaveText(
         expectedHostPct,
       );
@@ -169,6 +177,7 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await hostInput.press("End");
       await hostInput.pressSequentially(promptText.slice(28), { delay: 30 });
       await expect(hostPage.getByText("Finished (server verified)")).toBeVisible();
+      await expect(hostPage.getByTestId("race-focus-blur")).toHaveCount(0);
       await expect(hostPage.getByText("FINISH TIME")).toBeVisible();
       const frozenTime = await hostPage.getByTestId("race-timer-value").innerText();
       await hostPage.waitForTimeout(350);
@@ -283,6 +292,11 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await page.click('button:has-text("EASY")');
       const input = page.locator("#practice-typing-input");
       await expect(input).toBeEnabled();
+      const practiceBox = await input.boundingBox();
+      expect(practiceBox).not.toBeNull();
+      expect(practiceBox!.width).toBeLessThanOrEqual(2);
+      expect(practiceBox!.height).toBeLessThanOrEqual(2);
+      await expect(page.getByTestId("practice-focus-blur")).toHaveCount(0);
 
       // Switch to 10 words + enable Numbers and disable Punctuation + Capitals in Single Player mode
       await page.getByTestId("mode-words").click();
@@ -335,13 +349,17 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await expect(page.getByTestId("toggle-capitals")).toHaveAttribute("aria-pressed", "false");
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
 
-      // Press Tab + Enter right from typing input to reload text cleanly and return focus
+      // Press first key directly on the passage -> verify background blur turns on, then Tab + Enter reloads & restores background
       const textBeforeReload = await readSoloPassage();
-      await input.focus();
+      await page.locator("section:has(#practice-typing-input) div.select-none").click();
+      await expect(input).toBeFocused();
+      await page.keyboard.type(textBeforeReload.slice(0, 1));
+      await expect(page.getByTestId("practice-focus-blur")).toBeVisible();
       await page.keyboard.press("Tab");
       await expect(page.getByTestId("reload-text-button")).toBeFocused();
       await page.keyboard.press("Enter");
       await expect.poll(readSoloPassage).not.toBe(textBeforeReload);
+      await expect(page.getByTestId("practice-focus-blur")).toHaveCount(0);
       await expect.poll(readSoloPassage).toMatch(/^(?=.*\d)[a-z0-9 ]+$/);
       await expect(input).toBeFocused();
 
@@ -369,6 +387,7 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
 
       await expect(page.locator('[data-wrong-word="true"]')).toHaveCount(firstSpaceIdx);
       await expect(page.getByText(/VERIFIED SOLO RUN/i)).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId("practice-focus-blur")).toHaveCount(0);
       await expect(page.getByText("FINISH TIME")).toBeVisible();
       const frozenTime = await page.getByTestId("practice-timer-value").innerText();
       await page.waitForTimeout(300);

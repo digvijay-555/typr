@@ -2,6 +2,7 @@ import { getEnv } from "./config/env";
 import { closeMongo, connectMongo, ensureMongoIndexes } from "./db/mongo";
 import { closeRedis, getRedis } from "./db/redis";
 import { seedPrompts } from "./db/seed";
+import { warmAllPromptCaches } from "./prompts/promptCache";
 import { createRealtimeServer } from "./app";
 import { logger } from "./lib/logger";
 import { recoverInterruptedRaces } from "./race-engine/engine";
@@ -14,6 +15,9 @@ async function main() {
 
   const redis = getRedis(env.REDIS_URL);
   await redis.ping();
+  void warmAllPromptCaches(db, redis).catch((err) => {
+    logger.warn({ err }, "Initial prompt cache warm-up failed");
+  });
 
   const { httpServer, redisStore, closeRealtime } = createRealtimeServer({
     env,

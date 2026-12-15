@@ -68,6 +68,7 @@ export function SinglePlayerView() {
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [isInputFocused, setIsInputFocused] = useState(false);
 
   const [history, setHistory] = useState<SoloRunResult[]>([]);
   const [bestByDifficulty, setBestByDifficulty] = useState<Record<Difficulty, number | null>>({
@@ -181,7 +182,6 @@ export function SinglePlayerView() {
 
       activeRunIdRef.current = null;
       setStarting(true);
-      setSession(null);
       setError(null);
       setPasteNotice(null);
       setResult(null);
@@ -212,10 +212,10 @@ export function SinglePlayerView() {
   );
 
   useEffect(() => {
-    if (session && !result) {
+    if (session && !result && !starting) {
       textareaRef.current?.focus();
     }
-  }, [session, result]);
+  }, [session, result, starting]);
 
   useEffect(() => {
     const socket = createRoomSocket();
@@ -330,7 +330,7 @@ export function SinglePlayerView() {
   };
 
   const handleInputChange = (nextVal: string) => {
-    if (!session || result || !socketRef.current) return;
+    if (!session || result || starting || !socketRef.current) return;
 
     const bounded = nextVal.slice(0, session.promptCharacterCount);
     setError(null);
@@ -384,8 +384,26 @@ export function SinglePlayerView() {
     setPasteNotice("Drag-and-drop text is disabled for Global Leaderboard runs.");
   };
 
+  const focusPassageInput = () => {
+    if (session && !result && !starting) {
+      textareaRef.current?.focus();
+    }
+  };
+
+  const isFocusBlurred = Boolean(
+    session && !result && !starting && (typedText.length > 0 || startedAt !== null),
+  );
+
   return (
     <div className="space-y-6">
+      {isFocusBlurred && (
+        <div
+          data-testid="practice-focus-blur"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-30 bg-bg/80 backdrop-blur-md transition-opacity duration-200"
+        />
+      )}
+
       {/* Header & Controls */}
       <section className="flex flex-col justify-between gap-4 rounded-md border border-border bg-surface p-6 lg:flex-row lg:items-center">
         <div>
@@ -507,8 +525,15 @@ export function SinglePlayerView() {
         </section>
       )}
 
-      {/* Passage & Typing Input */}
-      <section className="rounded-md border border-border bg-surface p-6">
+      {/* Inline Passage & Direct Typing Surface */}
+      <section
+        data-testid="practice-typing-surface"
+        className={`rounded-md border bg-surface p-6 transition-all ${
+          isFocusBlurred
+            ? "relative z-40 border-neon-cyan/50 shadow-[0_0_40px_rgba(0,0,0,0.75)]"
+            : "border-border"
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
@@ -519,35 +544,73 @@ export function SinglePlayerView() {
             <TestConfigBadge config={session?.testConfig ?? testConfig} />
             <TextOptionsSummary options={session?.textOptions ?? textOptions} />
           </div>
-          <span
-            data-testid="practice-timer"
-            className={`font-mono text-xs ${
-              result ? "text-success" : startedAt ? "text-neon-cyan" : "text-text-muted"
-            }`}
-          >
-            {result
-              ? `FINISHED IN ${formatDurationMs(result.completionTimeMs)}`
-              : isTimeMode
-                ? startedAt
-                  ? `TIME LEFT ${formatDurationMs(remainingMs)}`
-                  : `TIME LIMIT: ${activeConfig.timeLimitSeconds}s (STARTS ON FIRST KEYSTROKE)`
-                : startedAt
-                  ? `ELAPSED ${formatDurationMs(elapsedMs)}`
-                  : "TIMER STARTS ON FIRST KEYSTROKE"}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+            {isFocusBlurred && (
+              <span className="text-text-secondary">
+                <strong className="text-neon-cyan">{Math.round(liveWpm)}</strong> WPM ·{" "}
+                <strong className="text-text-primary">{liveAccuracy.toFixed(0)}%</strong>
+              </span>
+            )}
+            <span
+              data-testid="practice-timer"
+              className={
+                result ? "text-success" : startedAt ? "text-neon-cyan" : "text-text-muted"
+              }
+            >
+              {result
+                ? `FINISHED IN ${formatDurationMs(result.completionTimeMs)}`
+                : isTimeMode
+                  ? startedAt
+                    ? `TIME LEFT ${formatDurationMs(remainingMs)}`
+                    : `TIME LIMIT: ${activeConfig.timeLimitSeconds}s (STARTS ON FIRST KEYSTROKE)`
+                  : startedAt
+                    ? `ELAPSED ${formatDurationMs(elapsedMs)}`
+                    : "TIMER STARTS ON FIRST KEYSTROKE"}
+            </span>
+          </div>
         </div>
 
         {session ? (
-          <PassageDisplay
-            promptText={session.promptText}
-            typedText={typedText}
-            showProgressColors
-            isFinished={Boolean(result)}
-            wrongWordRanges={localEval?.wrongWordRanges}
-            onClick={() => {
-              if (!result) textareaRef.current?.focus();
-            }}
-          />
+          <div className="relative" onClick={focusPassageInput}>
+            <label htmlFor="practice-typing-input" className="sr-only">
+              Type directly over the displayed passage
+            </label>
+            <textarea
+              id="practice-typing-input"
+              ref={textareaRef}
+              value={typedText}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onFocus={() => setIsInputFocused(true)}
+              onBlur={() => setIsInputFocused(false)}
+              onPaste={handlePaste}
+              onDrop={handleDrop}
+              disabled={!session || Boolean(result) || starting}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className="pointer-events-none absolute left-0 top-0 h-px w-px resize-none overflow-hidden opacity-[0.001] outline-none"
+            />
+            <PassageDisplay
+              promptText={session.promptText}
+              typedText={typedText}
+              showProgressColors
+              isFinished={Boolean(result)}
+              isFocused={isInputFocused}
+              wrongWordRanges={localEval?.wrongWordRanges}
+              onClick={focusPassageInput}
+            />
+            {!result && !isInputFocused && !starting && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={focusPassageInput}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/40 bg-bg/90 px-2.5 py-1 font-mono text-[11px] text-neon-cyan hover:bg-neon-cyan/15"
+              >
+                Click the passage above to focus &amp; type directly
+              </button>
+            )}
+          </div>
         ) : (
           <div className="py-10 text-center font-mono text-xs text-text-muted">
             Connecting to server prompt library…
@@ -555,45 +618,21 @@ export function SinglePlayerView() {
         )}
 
         <div className="mt-4 space-y-2">
-          <label htmlFor="practice-typing-input" className="sr-only">
-            Type the passage here
-          </label>
-          <textarea
-            id="practice-typing-input"
-            ref={textareaRef}
-            value={typedText}
-            onChange={(e) => handleInputChange(e.target.value)}
-            onPaste={handlePaste}
-            onDrop={handleDrop}
-            disabled={!session || Boolean(result)}
-            rows={2}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            placeholder={
-              result
-                ? "Run complete! Click Reload Text or Play Again for a new passage."
-                : "Start typing the passage above — timer starts on your first keystroke…"
-            }
-            className="w-full resize-none rounded-sm border border-border bg-bg px-4 py-3 font-mono text-sm text-text-primary placeholder:text-text-muted focus:border-neon-cyan disabled:cursor-not-allowed disabled:opacity-60"
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               data-testid="reload-text-button"
               disabled={connectionState !== "connected" || starting}
               onClick={handleReloadText}
-              title="Reload a fresh passage text (Tab + Enter from input)"
+              title="Reload a fresh passage text (Tab + Enter)"
               className="inline-flex items-center gap-1.5 rounded-sm border border-neon-cyan/50 bg-neon-cyan/10 px-3.5 py-2 font-mono text-xs font-medium text-neon-cyan transition-colors hover:bg-neon-cyan/20 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{starting ? "Reloading…" : "Reload Text"}</span>
             </button>
             <p className="text-xs text-text-muted">
-              Tab + Enter to reload text · Paste disabled · Mistyped words are marked wrong and
-              excluded from Net WPM
+              Type directly over the text · Tab + Enter to reload · Mistyped words are marked
+              wrong and excluded from Net WPM
             </p>
           </div>
 

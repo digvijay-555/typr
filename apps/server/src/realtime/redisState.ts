@@ -36,6 +36,10 @@ const COMPLETED_CACHE_TTL_SECONDS = 3600;
 export class RedisRaceStore {
   constructor(private readonly redis: Redis) {}
 
+  getClient(): Redis {
+    return this.redis;
+  }
+
   private metaKey(roomId: string): string {
     return `neontype:race:${roomId}:meta`;
   }

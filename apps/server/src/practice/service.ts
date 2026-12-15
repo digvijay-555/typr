@@ -125,6 +125,7 @@ export class PracticeService {
 
   private readonly activeSessions = new Map<string, InternalSoloSession>();
   private readonly lastPromptByUser = new Map<string, string>();
+  private readonly pendingCacheTasks = new Set<Promise<void>>();
 
   constructor(
     private readonly db: Db,
@@ -143,6 +144,18 @@ export class PracticeService {
     fn: (userId: string, payload: PracticeCompletedPayload) => void,
   ): void {
     this.timedCompletedNotifier = fn;
+  }
+
+  private trackCacheTask = (p: Promise<void>): void => {
+    this.pendingCacheTasks.add(p);
+    void p.finally(() => {
+      this.pendingCacheTasks.delete(p);
+    });
+  };
+
+  public async drainBackgroundTasks(): Promise<void> {
+    if (this.pendingCacheTasks.size === 0) return;
+    await Promise.allSettled(Array.from(this.pendingCacheTasks));
   }
 
   public shutdown(): void {
@@ -279,11 +292,13 @@ export class PracticeService {
     const runId = crypto.randomUUID();
     const selected = await selectPromptForConfig({
       db: this.db,
+      redis: this.redis,
       difficulty,
       textOptions,
       testConfig: testConfigInput,
       lastPromptId: this.lastPromptByUser.get(user.id),
       seed: runId,
+      trackTask: this.trackCacheTask,
     });
     this.lastPromptByUser.set(user.id, selected.primaryPromptId);
 

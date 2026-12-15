@@ -25,6 +25,13 @@ import {
 } from "../src/db/mongo";
 import { createRedisClient } from "../src/db/redis";
 import { seedPrompts } from "../src/db/seed";
+import {
+  allPromptFilterSpecs,
+  clearAllPromptCaches,
+  getPromptFilterCacheKey,
+  PROMPT_CACHE_MIN_FUTURE,
+  warmAllPromptCaches,
+} from "../src/prompts/promptCache";
 
 type TestSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -86,6 +93,7 @@ describe("Single Player mode, anti-cheat validation, and Global Leaderboard", ()
       if (keys.length > 0) {
         await redis.del(...keys).catch(() => undefined);
       }
+      await clearAllPromptCaches(redis);
       await redis.quit();
     }
     if (mongoClient) await mongoClient.close();
@@ -606,6 +614,89 @@ describe("Single Player mode, anti-cheat validation, and Global Leaderboard", ()
     } finally {
       for (const s of openSockets) s.disconnect();
       await serverTimed.closeRealtime();
+    }
+  });
+
+  it("caches at least 2 future texts in Redis per filter combination and refills across rapid reloads", async () => {
+    await clearAllPromptCaches(redis);
+    const warmed = await warmAllPromptCaches(db, redis);
+    const allSpecs = allPromptFilterSpecs();
+    expect(warmed.warmedFilters).toBe(allSpecs.length);
+
+    // Every difficulty, punctuation/capitals/numbers, and words/time filter starts with >= 2 cached future texts
+    const sampleKeys = [
+      getPromptFilterCacheKey(
+        "EASY",
+        { punctuation: false, capitals: false, numbers: true },
+        { mode: "WORDS", timeLimitSeconds: 30, wordCount: 10 },
+      ),
+      getPromptFilterCacheKey(
+        "MEDIUM",
+        { punctuation: true, capitals: false, numbers: false },
+        { mode: "WORDS", timeLimitSeconds: 30, wordCount: 50 },
+      ),
+      getPromptFilterCacheKey(
+        "HARD",
+        { punctuation: true, capitals: true, numbers: true },
+        { mode: "TIME", timeLimitSeconds: 60, wordCount: 25 },
+      ),
+    ];
+    for (const key of sampleKeys) {
+      expect(await redis.llen(key)).toBeGreaterThanOrEqual(PROMPT_CACHE_MIN_FUTURE);
+    }
+
+    const serverCache = createRealtimeServer({ env, mongoDb: db, redis });
+    await new Promise<void>((resolve) => serverCache.httpServer.listen(0, resolve));
+    const url = `http://127.0.0.1:${(serverCache.httpServer.address() as AddressInfo).port}`;
+
+    try {
+      const user = await registerUser(serverCache.app, "cacheu");
+      const sock = await connectSocket(url, user.cookieHeader);
+
+      const targetOpts = { punctuation: false, capitals: false, numbers: true };
+      const targetCfg = { mode: "WORDS" as const, timeLimitSeconds: 30 as const, wordCount: 10 as const };
+      const filterKey = getPromptFilterCacheKey("EASY", targetOpts, targetCfg);
+
+      const issuedPrompts: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const res = await new Promise<
+          { ok: true; session: PracticeStartResponse } | { ok: false; message: string }
+        >((resolve) => {
+          sock.emit(
+            "practice:start",
+            { difficulty: "EASY", textOptions: targetOpts, testConfig: targetCfg },
+            (r) => resolve(r),
+          );
+        });
+        expect(res.ok).toBe(true);
+        if (!res.ok) throw new Error(res.message);
+        expect(res.session.promptText.split(/\s+/)).toHaveLength(10);
+        issuedPrompts.push(res.session.promptText);
+        if (i > 0) {
+          expect(res.session.promptText).not.toBe(issuedPrompts[i - 1]);
+        }
+      }
+
+      await serverCache.practiceService?.drainBackgroundTasks();
+      expect(await redis.llen(filterKey)).toBeGreaterThanOrEqual(PROMPT_CACHE_MIN_FUTURE);
+
+      // Cold-cache miss test: clear Redis key and confirm first reload builds >= 2 future entries
+      await redis.del(filterKey);
+      const coldRes = await new Promise<
+        { ok: true; session: PracticeStartResponse } | { ok: false; message: string }
+      >((resolve) => {
+        sock.emit(
+          "practice:start",
+          { difficulty: "EASY", textOptions: targetOpts, testConfig: targetCfg },
+          (r) => resolve(r),
+        );
+      });
+      expect(coldRes.ok).toBe(true);
+      await serverCache.practiceService?.drainBackgroundTasks();
+      expect(await redis.llen(filterKey)).toBeGreaterThanOrEqual(PROMPT_CACHE_MIN_FUTURE);
+    } finally {
+      for (const s of openSockets) s.disconnect();
+      await serverCache.closeRealtime();
     }
   });
 });

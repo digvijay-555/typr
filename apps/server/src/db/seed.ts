@@ -3,7 +3,9 @@ import type { Db } from "mongodb";
 import { getEnv } from "../config/env";
 import { logger } from "../lib/logger";
 import { CURATED_PROMPTS } from "../prompts/curatedPrompts";
+import { warmAllPromptCaches } from "../prompts/promptCache";
 import { closeMongo, connectMongo, ensureMongoIndexes, getCollections } from "./mongo";
+import { createRedisClient } from "./redis";
 
 export async function seedPrompts(db: Db): Promise<number> {
   const { prompts } = getCollections(db);
@@ -51,6 +53,15 @@ if (require.main === module) {
       await ensureMongoIndexes(db);
       const inserted = await seedPrompts(db);
       logger.info({ inserted, totalCurated: CURATED_PROMPTS.length }, "MongoDB prompt seed complete");
+      const redis = createRedisClient(env.REDIS_URL);
+      try {
+        await redis.ping();
+        await warmAllPromptCaches(db, redis);
+      } catch (err) {
+        logger.warn({ err }, "Skipped optional Redis prompt cache warm-up during seed");
+      } finally {
+        await redis.quit().catch(() => redis.disconnect());
+      }
     } finally {
       await closeMongo();
     }
