@@ -2,6 +2,7 @@ import type {
   ConnectionState,
   Difficulty,
   MemberRole,
+  PracticeFocus,
   PracticeInputAck,
   PracticeStartResponse,
   RaceCompletedPayload,
@@ -13,6 +14,7 @@ import type {
   RoomMemberView,
   RoomSnapshot,
   RoomStatus,
+  RunKeystrokeTelemetry,
   TestConfig,
   TextOptions,
 } from "./types";
@@ -67,6 +69,7 @@ export interface RaceInputPayload {
   eventId: string;
   clientSequence: number;
   input: string;
+  telemetryDelta?: RunKeystrokeTelemetry;
 }
 
 export interface RaceSnapshotRequestPayload {
@@ -79,6 +82,7 @@ export interface RaceRematchPayload {
 
 export interface PracticeStartPayload {
   difficulty: Difficulty;
+  practiceFocus?: PracticeFocus;
   textOptions?: TextOptions;
   testConfig?: TestConfig;
 }
@@ -94,6 +98,7 @@ export interface PracticeInputPayload {
   eventId: string;
   clientSequence: number;
   input: string;
+  telemetryDelta?: RunKeystrokeTelemetry;
 }
 
 export interface PracticeAbandonPayload {

@@ -1,5 +1,7 @@
 export type Difficulty = "EASY" | "MEDIUM" | "HARD";
 
+export type PracticeFocus = "STANDARD" | "ADAPTIVE";
+
 export type TestMode = "WORDS" | "TIME";
 
 export const TIME_LIMIT_OPTIONS = [15, 30, 60] as const;
@@ -240,6 +242,8 @@ export interface SoloRunResult {
   userId: string;
   displayName: string;
   difficulty: Difficulty;
+  practiceFocus?: PracticeFocus;
+  adaptiveTargets?: string[];
   textOptions?: TextOptions;
   testConfig?: TestConfig;
   netWpm: number;
@@ -257,6 +261,8 @@ export interface SoloRunResult {
 export interface PracticeStartResponse {
   runId: string;
   difficulty: Difficulty;
+  practiceFocus?: PracticeFocus;
+  adaptiveTargets?: string[];
   textOptions: TextOptions;
   testConfig: TestConfig;
   promptText: string;
@@ -380,4 +386,64 @@ export interface MultiplayerProfileAnalytics {
   difficultyBreakdown: DifficultyAnalyticsRow[];
   recentRaces: RaceHistoryEntry[];
   datapoints: MultiplayerAnalyticsDatapoint[];
+}
+
+export interface CharKeyStatDelta {
+  char: string;
+  attempts: number;
+  misses: number;
+  totalLatencyMs: number;
+  latencyCount: number;
+}
+
+export interface BigramKeyStatDelta {
+  bigram: string;
+  attempts: number;
+  misses: number;
+  totalLatencyMs: number;
+  latencyCount: number;
+}
+
+export interface ConfusionPairDelta {
+  expected: string;
+  actual: string;
+  count: number;
+}
+
+export interface RunKeystrokeTelemetry {
+  charStats: CharKeyStatDelta[];
+  bigramStats: BigramKeyStatDelta[];
+  confusionPairs: ConfusionPairDelta[];
+}
+
+export interface WeakKeyInsight {
+  key: string;
+  attempts: number;
+  misses: number;
+  errorRatePercent: number;
+  emaErrorRatePercent: number;
+  avgLatencyMs: number | null;
+  weaknessScore: number;
+  topConfusion: { actual: string; count: number } | null;
+}
+
+export interface WeakBigramInsight {
+  bigram: string;
+  attempts: number;
+  misses: number;
+  errorRatePercent: number;
+  emaErrorRatePercent: number;
+  avgLatencyMs: number | null;
+  weaknessScore: number;
+}
+
+export interface PersonalizationInsights {
+  totalRunsAnalyzed: number;
+  totalKeystrokesAnalyzed: number;
+  weakKeys: WeakKeyInsight[];
+  weakBigrams: WeakBigramInsight[];
+  allKeyStats: WeakKeyInsight[];
+  topTargets: string[];
+  hasSufficientData: boolean;
+  updatedAt: string | null;
 }

@@ -18,6 +18,7 @@ import { serverMetrics } from "./lib/metrics";
 import { attachAuth } from "./middleware/auth";
 import { createPracticeRouter } from "./practice/routes";
 import { PracticeService, type PracticeEngineOptions } from "./practice/service";
+import { TypingProfileService } from "./personalization/profileService";
 import { RaceEngine, type RaceEngineOptions } from "./race-engine/engine";
 import { RealtimeGateway, type SocketData } from "./realtime/gateway";
 import { RedisRaceStore } from "./realtime/redisState";
@@ -64,9 +65,15 @@ export function createHttpApp(ctx: AppContext) {
   const authService = ctx.mongoDb ? new AuthService(ctx.mongoDb, ctx.env) : null;
   const roomService = ctx.mongoDb ? new RoomService(ctx.mongoDb) : null;
   const redisStore = ctx.redis ? new RedisRaceStore(ctx.redis) : undefined;
+  const typingProfileService = ctx.mongoDb
+    ? new TypingProfileService(ctx.mongoDb, ctx.redis)
+    : undefined;
   const resultsService = ctx.mongoDb ? new ResultsService(ctx.mongoDb, redisStore) : null;
   const practiceService = ctx.mongoDb
-    ? new PracticeService(ctx.mongoDb, ctx.redis, ctx.practiceOptions)
+    ? new PracticeService(ctx.mongoDb, ctx.redis, {
+        ...ctx.practiceOptions,
+        typingProfileService,
+      })
     : null;
 
   app.use(attachAuth(authService));
@@ -146,22 +153,37 @@ export function createHttpApp(ctx: AppContext) {
     });
   });
 
-  return { app, authService, roomService, resultsService, practiceService, redisStore };
+  return {
+    app,
+    authService,
+    roomService,
+    resultsService,
+    practiceService,
+    redisStore,
+    typingProfileService,
+  };
 }
 
 export function createRealtimeServer(ctx: AppContext) {
   let gateway: RealtimeGateway | null = null;
   let raceEngine: RaceEngine | null = null;
 
-  const { app, authService, roomService, resultsService, practiceService, redisStore } =
-    createHttpApp({
-      ...ctx,
-      roomsOptions: {
-        ...ctx.roomsOptions,
-        getGateway: () => gateway,
-        getRaceEngine: () => raceEngine,
-      },
-    });
+  const {
+    app,
+    authService,
+    roomService,
+    resultsService,
+    practiceService,
+    redisStore,
+    typingProfileService,
+  } = createHttpApp({
+    ...ctx,
+    roomsOptions: {
+      ...ctx.roomsOptions,
+      getGateway: () => gateway,
+      getRaceEngine: () => raceEngine,
+    },
+  });
 
   const httpServer = http.createServer(app);
 
@@ -203,7 +225,10 @@ export function createRealtimeServer(ctx: AppContext) {
       redisStore,
       practiceService,
     );
-    raceEngine = new RaceEngine(ctx.mongoDb, io, roomService, redisStore, ctx.raceOptions);
+    raceEngine = new RaceEngine(ctx.mongoDb, io, roomService, redisStore, {
+      ...ctx.raceOptions,
+      typingProfileService,
+    });
     gateway.setRaceEngine(raceEngine);
   }
 
@@ -213,6 +238,7 @@ export function createRealtimeServer(ctx: AppContext) {
     await Promise.allSettled([
       raceEngine?.drainBackgroundTasks(),
       practiceService?.drainBackgroundTasks(),
+      typingProfileService?.drainBackgroundTasks(),
     ]);
     await new Promise<void>((resolve) => io.close(() => resolve()));
     if (redisSubClient) {

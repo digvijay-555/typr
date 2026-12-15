@@ -433,6 +433,10 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
 
       await page.goto("/profile");
       await expect(page.getByTestId("solo-analytics-view")).toBeVisible();
+      await expect(page.getByTestId("personalization-panel")).toBeVisible();
+      await expect(page.getByTestId("weak-keys-list")).toContainText(
+        promptText[0]!.toUpperCase(),
+      );
       await expect(page.getByTestId("solo-speed-chart")).toBeVisible();
       await expect(page.getByTestId("solo-accuracy-chart")).toBeVisible();
       await expect(page.getByTestId("solo-recent-table")).toContainText("EASY");
@@ -441,6 +445,14 @@ test.describe("Typr multiplayer end-to-end acceptance", () => {
       await page.getByTestId("profile-tab-multiplayer").click();
       await expect(page.getByTestId("multiplayer-analytics-view")).toBeVisible();
       await expect(page.getByTestId("multiplayer-speed-chart")).toBeVisible();
+
+      // Jump from Personalization panel straight into Adaptive Drill mode
+      await page.getByTestId("profile-tab-solo").click();
+      await page.getByTestId("practice-weak-keys-link").click();
+      await page.waitForURL("**/?focus=adaptive");
+      await expect(page.getByTestId("toggle-adaptive")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("adaptive-targets-badge")).toBeVisible();
+      await expect(page.getByTestId("adaptive-targets-badge")).toContainText("FOCUS:");
     } finally {
       await ctx.close();
     }

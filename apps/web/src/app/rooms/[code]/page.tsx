@@ -471,7 +471,11 @@ function RoomWorkspace() {
   const activeRaceId = snapshot?.activeRace?.raceId;
 
   const handleSendInput = useCallback(
-    (input: string, ack: (res: RaceInputAck) => void) => {
+    (
+      input: string,
+      ack: (res: RaceInputAck) => void,
+      telemetryDelta?: import("@neontype/shared").RunKeystrokeTelemetry,
+    ) => {
       if (!activeRoomId || !activeRaceId || !socketRef.current) return;
       clientSeqRef.current += 1;
       const clientSequence = clientSeqRef.current;
@@ -484,6 +488,7 @@ function RoomWorkspace() {
           eventId,
           clientSequence,
           input,
+          telemetryDelta,
         },
         ack,
       );

@@ -7,6 +7,7 @@ import { PassageDisplay } from "@/components/PassageDisplay";
 import { TestConfigBadge } from "@/components/TestConfigSelector";
 import { TextOptionsSummary } from "@/components/TextOptionsToggles";
 import {
+  ClientKeystrokeTelemetryTracker,
   GAME_CONFIG,
   evaluateTypingBuffer,
   type MemberRole,
@@ -14,6 +15,7 @@ import {
   type RaceInputAck,
   type RacePlayerState,
   type RoomSnapshot,
+  type RunKeystrokeTelemetry,
 } from "@neontype/shared";
 
 interface RaceViewProps {
@@ -24,7 +26,11 @@ interface RaceViewProps {
   serverOffsetMs: number;
   initialTypedText: string;
   hydrationVersion: number;
-  onSendInput: (input: string, ack: (res: RaceInputAck) => void) => void;
+  onSendInput: (
+    input: string,
+    ack: (res: RaceInputAck) => void,
+    telemetryDelta?: RunKeystrokeTelemetry,
+  ) => void;
   onRematch: () => void;
 }
 
@@ -68,11 +74,16 @@ export function RaceView({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [isInputFocused, setIsInputFocused] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const telemetryTrackerRef = useRef<ClientKeystrokeTelemetryTracker | null>(null);
+  if (!telemetryTrackerRef.current) {
+    telemetryTrackerRef.current = new ClientKeystrokeTelemetryTracker();
+  }
 
   // Sync local input strictly when server snapshot hydrates accepted progress on reconnect/start
   useEffect(() => {
     setTypedText(initialTypedText);
     setLocalFinish(null);
+    telemetryTrackerRef.current?.reset();
   }, [activeRace?.raceId, initialTypedText, hydrationVersion]);
 
   const myServerPlayer = useMemo<RacePlayerState | undefined>(() => {
@@ -186,28 +197,37 @@ export function RaceView({
     }
 
     const bounded = nextVal.slice(0, activeRace.promptCharacterCount);
+    const telemetryDelta = telemetryTrackerRef.current?.recordChange(
+      typedText,
+      bounded,
+      activeRace.promptText,
+    );
     setInputWarning(null);
     setPasteNotice(null);
     setTypedText(bounded);
 
     const activeRaceId = activeRace.raceId;
-    onSendInput(bounded, (ack) => {
-      if (!ack.ok && ack.error) {
-        setInputWarning(ack.error);
-        return;
-      }
-      if (ack.ok && ack.finished) {
-        setLocalFinish({
-          raceId: activeRaceId,
-          finishedAtServerEstimateMs: Date.now() + serverOffsetMs,
-          wpm: ack.wpm,
-          grossWpm: ack.grossWpm,
-          accuracy: ack.accuracy,
-          correctCharacters: ack.correctCharacters,
-          incorrectCharacters: ack.incorrectCharacters,
-        });
-      }
-    });
+    onSendInput(
+      bounded,
+      (ack) => {
+        if (!ack.ok && ack.error) {
+          setInputWarning(ack.error);
+          return;
+        }
+        if (ack.ok && ack.finished) {
+          setLocalFinish({
+            raceId: activeRaceId,
+            finishedAtServerEstimateMs: Date.now() + serverOffsetMs,
+            wpm: ack.wpm,
+            grossWpm: ack.grossWpm,
+            accuracy: ack.accuracy,
+            correctCharacters: ack.correctCharacters,
+            incorrectCharacters: ack.incorrectCharacters,
+          });
+        }
+      },
+      telemetryDelta,
+    );
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {

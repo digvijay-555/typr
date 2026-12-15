@@ -6,9 +6,11 @@ import { BarChart3, Trophy, Zap } from "lucide-react";
 import {
   formatTestConfigLabel,
   type MultiplayerProfileAnalytics,
+  type PersonalizationInsights,
   type SoloProfileAnalytics,
 } from "@neontype/shared";
 import { AnalyticsTrendChart, type ChartDatapointItem } from "@/components/AnalyticsTrendChart";
+import { PersonalizationPanel } from "@/components/PersonalizationPanel";
 import {
   DifficultyBreakdownTable,
   PreviousDatapointsSection,
@@ -27,6 +29,7 @@ function ProfileContent() {
   const [activeTab, setActiveTab] = useState<ProfileViewTab>("solo");
   const [solo, setSolo] = useState<SoloProfileAnalytics | null>(null);
   const [multi, setMulti] = useState<MultiplayerProfileAnalytics | null>(null);
+  const [personalization, setPersonalization] = useState<PersonalizationInsights | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,11 +41,13 @@ function ProfileContent() {
     Promise.all([
       apiFetch<{ analytics: SoloProfileAnalytics }>("/api/practice/analytics"),
       apiFetch<{ analytics: MultiplayerProfileAnalytics }>("/api/me/analytics"),
+      apiFetch<{ insights: PersonalizationInsights }>("/api/practice/personalization"),
     ])
-      .then(([soloRes, multiRes]) => {
+      .then(([soloRes, multiRes, persRes]) => {
         if (cancelled) return;
         setSolo(soloRes.analytics);
         setMulti(multiRes.analytics);
+        setPersonalization(persRes.insights);
         if (soloRes.analytics.totalRuns === 0 && multiRes.analytics.stats.totalRaces > 0) {
           setActiveTab("multiplayer");
         }
@@ -287,6 +292,9 @@ function ProfileContent() {
             </div>
           </section>
 
+          {/* Personalized Key & Bigram Weakness Analytics */}
+          <PersonalizationPanel insights={personalization} />
+
           {/* Single Player Speed & Accuracy Trend Graphs */}
           <div className="grid gap-6 lg:grid-cols-2">
             <AnalyticsTrendChart
@@ -375,7 +383,9 @@ function ProfileContent() {
                         </td>
                         <td className="py-2.5 pr-4 font-semibold text-text-primary">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span>{item.difficulty}</span>
+                            <span>
+                              {item.practiceFocus === "ADAPTIVE" ? "ADAPTIVE" : item.difficulty}
+                            </span>
                             <TestConfigBadge config={item.testConfig} compact />
                           </div>
                         </td>

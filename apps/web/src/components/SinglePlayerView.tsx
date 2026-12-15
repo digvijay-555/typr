@@ -10,16 +10,19 @@ import {
   type ClipboardEvent,
   type DragEvent,
 } from "react";
-import { AlertTriangle, Award, CheckCircle2, RefreshCw, Trophy } from "lucide-react";
+import { AlertTriangle, Award, CheckCircle2, RefreshCw, Trophy, Zap } from "lucide-react";
 import {
+  ClientKeystrokeTelemetryTracker,
   DEFAULT_TEST_CONFIG,
   difficultySchema,
   evaluateTypingBuffer,
   getDefaultTextOptions,
+  practiceFocusSchema,
   testConfigSchema,
   textOptionsSchema,
   type ConnectionState,
   type Difficulty,
+  type PracticeFocus,
   type PracticeStartResponse,
   type SoloRunResult,
   type TestConfig,
@@ -45,6 +48,7 @@ function formatDurationMs(ms: number): string {
 export function SinglePlayerView() {
   const { user } = useAuth();
   const [difficulty, setDifficulty] = useState<Difficulty>("MEDIUM");
+  const [practiceFocus, setPracticeFocus] = useState<PracticeFocus>("STANDARD");
   const [textOptions, setTextOptions] = useState<TextOptions>(() => getDefaultTextOptions("MEDIUM"));
   const [testConfig, setTestConfig] = useState<TestConfig>(() => ({ ...DEFAULT_TEST_CONFIG }));
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -67,6 +71,10 @@ export function SinglePlayerView() {
   const clientSeqRef = useRef(0);
   const activeRunIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const telemetryTrackerRef = useRef<ClientKeystrokeTelemetryTracker | null>(null);
+  if (!telemetryTrackerRef.current) {
+    telemetryTrackerRef.current = new ClientKeystrokeTelemetryTracker();
+  }
   const hasAutoStartedRef = useRef(false);
   const hasCustomModifiersRef = useRef(false);
 
@@ -80,12 +88,14 @@ export function SinglePlayerView() {
       nextOpts: TextOptions,
       customModifiers: boolean,
       nextTestConfig: TestConfig,
+      nextFocus: PracticeFocus,
     ) => {
       try {
         window.localStorage.setItem(
           storageKey,
           JSON.stringify({
             difficulty: nextDiff,
+            practiceFocus: nextFocus,
             textOptions: nextOpts,
             customModifiers,
             testConfig: nextTestConfig,
@@ -98,18 +108,24 @@ export function SinglePlayerView() {
     [storageKey],
   );
 
-  // Restore saved Single Player difficulty, test mode/limit, and word modifiers across reloads
+  // Restore saved Single Player difficulty, adaptive focus, test mode/limit, and word modifiers across reloads
   useEffect(() => {
     try {
+      const urlFocus =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("focus")
+          : null;
       const raw = window.localStorage.getItem(storageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as {
           difficulty?: unknown;
+          practiceFocus?: unknown;
           textOptions?: unknown;
           customModifiers?: unknown;
           testConfig?: unknown;
         };
         const diffRes = difficultySchema.safeParse(parsed.difficulty);
+        const focusRes = practiceFocusSchema.safeParse(parsed.practiceFocus);
         const optsRes = textOptionsSchema.safeParse(parsed.textOptions);
         const testCfgRes = testConfigSchema.safeParse(parsed.testConfig);
         if (diffRes.success) {
@@ -124,9 +140,15 @@ export function SinglePlayerView() {
           setTextOptions(optsRes.data);
           hasCustomModifiersRef.current = true;
         }
+        if (focusRes.success) {
+          setPracticeFocus(focusRes.data);
+        }
         if (testCfgRes.success) {
           setTestConfig(testCfgRes.data);
         }
+      }
+      if (urlFocus === "adaptive") {
+        setPracticeFocus("ADAPTIVE");
       }
     } catch {
       // Ignore malformed stored settings
@@ -140,6 +162,7 @@ export function SinglePlayerView() {
       targetDiff: Difficulty,
       targetOptions: TextOptions,
       targetConfig: TestConfig,
+      targetFocus: PracticeFocus,
       currentSessionId?: string,
     ) => {
       const sock = socketRef.current;
@@ -151,6 +174,7 @@ export function SinglePlayerView() {
       }
 
       activeRunIdRef.current = null;
+      telemetryTrackerRef.current?.reset();
       setStarting(true);
       setError(null);
       setPasteNotice(null);
@@ -164,7 +188,12 @@ export function SinglePlayerView() {
 
       sock.emit(
         "practice:start",
-        { difficulty: targetDiff, textOptions: targetOptions, testConfig: targetConfig },
+        {
+          difficulty: targetDiff,
+          practiceFocus: targetFocus,
+          textOptions: targetOptions,
+          testConfig: targetConfig,
+        },
         (ack) => {
           setStarting(false);
           if (!ack.ok) {
@@ -226,9 +255,9 @@ export function SinglePlayerView() {
   useEffect(() => {
     if (settingsLoaded && connectionState === "connected" && !hasAutoStartedRef.current) {
       hasAutoStartedRef.current = true;
-      startNewRun(difficulty, textOptions, testConfig);
+      startNewRun(difficulty, textOptions, testConfig, practiceFocus);
     }
-  }, [settingsLoaded, connectionState, difficulty, textOptions, testConfig, startNewRun]);
+  }, [settingsLoaded, connectionState, difficulty, textOptions, testConfig, practiceFocus, startNewRun]);
 
   // Timer ticks only while actively typing (after first keystroke and before completion)
   useEffect(() => {
@@ -274,32 +303,45 @@ export function SinglePlayerView() {
       ? textOptions
       : getDefaultTextOptions(nextDiff);
     setDifficulty(nextDiff);
+    setPracticeFocus("STANDARD");
     setTextOptions(nextOptions);
-    persistSettings(nextDiff, nextOptions, hasCustomModifiersRef.current, testConfig);
-    startNewRun(nextDiff, nextOptions, testConfig, result ? undefined : session?.runId);
+    persistSettings(nextDiff, nextOptions, hasCustomModifiersRef.current, testConfig, "STANDARD");
+    startNewRun(nextDiff, nextOptions, testConfig, "STANDARD", result ? undefined : session?.runId);
+  };
+
+  const handleToggleAdaptive = () => {
+    const nextFocus: PracticeFocus = practiceFocus === "ADAPTIVE" ? "STANDARD" : "ADAPTIVE";
+    setPracticeFocus(nextFocus);
+    persistSettings(difficulty, textOptions, hasCustomModifiersRef.current, testConfig, nextFocus);
+    startNewRun(difficulty, textOptions, testConfig, nextFocus, result ? undefined : session?.runId);
   };
 
   const handleChangeTextOptions = (nextOptions: TextOptions) => {
     hasCustomModifiersRef.current = true;
     setTextOptions(nextOptions);
-    persistSettings(difficulty, nextOptions, true, testConfig);
-    startNewRun(difficulty, nextOptions, testConfig, result ? undefined : session?.runId);
+    persistSettings(difficulty, nextOptions, true, testConfig, practiceFocus);
+    startNewRun(difficulty, nextOptions, testConfig, practiceFocus, result ? undefined : session?.runId);
   };
 
   const handleChangeTestConfig = (nextConfig: TestConfig) => {
     setTestConfig(nextConfig);
-    persistSettings(difficulty, textOptions, hasCustomModifiersRef.current, nextConfig);
-    startNewRun(difficulty, textOptions, nextConfig, result ? undefined : session?.runId);
+    persistSettings(difficulty, textOptions, hasCustomModifiersRef.current, nextConfig, practiceFocus);
+    startNewRun(difficulty, textOptions, nextConfig, practiceFocus, result ? undefined : session?.runId);
   };
 
   const handleReloadText = () => {
-    startNewRun(difficulty, textOptions, testConfig, result ? undefined : session?.runId);
+    startNewRun(difficulty, textOptions, testConfig, practiceFocus, result ? undefined : session?.runId);
   };
 
   const handleInputChange = (nextVal: string) => {
     if (!session || result || starting || !socketRef.current) return;
 
     const bounded = nextVal.slice(0, session.promptCharacterCount);
+    const telemetryDelta = telemetryTrackerRef.current?.recordChange(
+      typedText,
+      bounded,
+      session.promptText,
+    );
     setError(null);
     setPasteNotice(null);
     setTypedText(bounded);
@@ -315,6 +357,7 @@ export function SinglePlayerView() {
         eventId,
         clientSequence: seq,
         input: bounded,
+        telemetryDelta,
       },
       (ack) => {
         setServerOffsetMs(ack.serverTimestamp - Date.now());
@@ -402,7 +445,7 @@ export function SinglePlayerView() {
               type="button"
               onClick={() => handleSelectDifficulty(diff)}
               className={`rounded-sm px-2 py-1 font-mono text-xs transition-colors ${
-                difficulty === diff
+                practiceFocus === "STANDARD" && difficulty === diff
                   ? "bg-neon-cyan/15 font-semibold text-neon-cyan"
                   : "text-text-muted hover:text-text-primary"
               }`}
@@ -411,6 +454,25 @@ export function SinglePlayerView() {
             </button>
           ))}
         </div>
+
+        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+
+        <button
+          type="button"
+          data-testid="toggle-adaptive"
+          aria-pressed={practiceFocus === "ADAPTIVE"}
+          disabled={connectionState !== "connected" || starting}
+          onClick={handleToggleAdaptive}
+          title="Practice words targeting your frequently missed keys and combos (unranked)"
+          className={`inline-flex items-center gap-1 rounded-sm px-2.5 py-1 font-mono text-xs transition-colors disabled:opacity-50 ${
+            practiceFocus === "ADAPTIVE"
+              ? "bg-neon-green/20 font-semibold text-neon-green ring-1 ring-neon-green/50"
+              : "text-text-muted hover:text-text-primary"
+          }`}
+        >
+          <Zap className="h-3 w-3" aria-hidden="true" />
+          <span>Adaptive</span>
+        </button>
 
         <span
           aria-live="polite"
@@ -444,7 +506,9 @@ export function SinglePlayerView() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs uppercase tracking-wider text-success">
-                      VERIFIED SOLO RUN · {result.difficulty}
+                      {result.practiceFocus === "ADAPTIVE"
+                        ? "ADAPTIVE DRILL · UNRANKED"
+                        : `VERIFIED SOLO RUN · ${result.difficulty}`}
                     </span>
                     <TestConfigBadge config={result.testConfig} />
                     <TextOptionsSummary options={result.textOptions} />
@@ -472,19 +536,30 @@ export function SinglePlayerView() {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => startNewRun(difficulty, textOptions, testConfig)}
+                  onClick={() =>
+                    startNewRun(difficulty, textOptions, testConfig, practiceFocus)
+                  }
                   className="inline-flex items-center gap-2 rounded-sm border border-neon-cyan/70 bg-neon-cyan/15 px-4 py-2 text-sm font-semibold text-neon-cyan hover:bg-neon-cyan/25"
                 >
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
                   <span>Play Again</span>
                 </button>
                 <Link
-                  href="/leaderboard"
-                  className="inline-flex items-center gap-2 rounded-sm border border-border bg-surface-raised px-4 py-2 text-sm font-medium text-text-primary hover:border-neon-cyan/50"
+                  href="/profile"
+                  className="inline-flex items-center gap-2 rounded-sm border border-border bg-surface-raised px-4 py-2 text-sm font-medium text-text-primary hover:border-neon-green/50"
                 >
-                  <Trophy className="h-4 w-4 text-neon-yellow" aria-hidden="true" />
-                  <span>Global Leaderboard</span>
+                  <Zap className="h-4 w-4 text-neon-green" aria-hidden="true" />
+                  <span>Key Analytics</span>
                 </Link>
+                {result.practiceFocus !== "ADAPTIVE" && (
+                  <Link
+                    href="/leaderboard"
+                    className="inline-flex items-center gap-2 rounded-sm border border-border bg-surface-raised px-4 py-2 text-sm font-medium text-text-primary hover:border-neon-cyan/50"
+                  >
+                    <Trophy className="h-4 w-4 text-neon-yellow" aria-hidden="true" />
+                    <span>Global Leaderboard</span>
+                  </Link>
+                )}
               </div>
             </div>
           </section>
@@ -529,6 +604,20 @@ export function SinglePlayerView() {
                   result ? result.completionTimeMs : isTimeMode ? remainingMs : elapsedMs,
                 )}
               </span>
+              {session?.practiceFocus === "ADAPTIVE" && (
+                <span
+                  data-testid="adaptive-targets-badge"
+                  className="inline-flex items-center gap-1 rounded-sm border border-neon-green/40 bg-neon-green/10 px-2 py-0.5 font-mono text-[11px] text-neon-green"
+                >
+                  <Zap className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    FOCUS:{" "}
+                    {session.adaptiveTargets && session.adaptiveTargets.length > 0
+                      ? session.adaptiveTargets.join(" · ")
+                      : "SMART DRILL"}
+                  </span>
+                </span>
+              )}
             </div>
 
             {isFocusBlurred && (

@@ -1,0 +1,221 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo } from "react";
+import { Keyboard, Zap } from "lucide-react";
+import type { PersonalizationInsights, WeakKeyInsight } from "@neontype/shared";
+
+const QWERTY_ROWS: readonly (readonly string[])[] = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-"],
+  ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+  ["a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'"],
+  ["z", "x", "c", "v", "b", "n", "m", ",", ".", "/"],
+];
+
+function keycapStyle(stat: WeakKeyInsight | undefined): string {
+  if (!stat || stat.attempts < 3) {
+    return "border-border bg-surface-raised text-text-muted";
+  }
+  const rate = Math.max(stat.errorRatePercent, stat.emaErrorRatePercent);
+  if (rate >= 8) {
+    return "border-danger/70 bg-danger/20 text-danger font-semibold";
+  }
+  if (rate >= 2.5) {
+    return "border-neon-yellow/60 bg-neon-yellow/15 text-neon-yellow font-semibold";
+  }
+  return "border-neon-green/50 bg-neon-green/10 text-neon-green";
+}
+
+function formatKeyLabel(key: string): string {
+  if (key === " ") return "SPACE";
+  return key.toUpperCase();
+}
+
+export function PersonalizationPanel({
+  insights,
+}: {
+  insights: PersonalizationInsights | null;
+}) {
+  const keyMap = useMemo(() => {
+    const map = new Map<string, WeakKeyInsight>();
+    for (const item of insights?.allKeyStats ?? []) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [insights]);
+
+  return (
+    <section
+      data-testid="personalization-panel"
+      className="space-y-5 rounded-md border border-border bg-surface p-6"
+    >
+      <div className="flex flex-col justify-between gap-4 border-b border-border pb-4 sm:flex-row sm:items-center">
+        <div>
+          <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-neon-green">
+            <Keyboard className="h-4 w-4" aria-hidden="true" />
+            <span>Personalized Key &amp; Combo Analytics</span>
+          </div>
+          <p className="mt-1 text-xs text-text-secondary">
+            {insights && insights.totalKeystrokesAnalyzed > 0
+              ? `Analyzed ${insights.totalKeystrokesAnalyzed.toLocaleString()} keystrokes across ${insights.totalRunsAnalyzed} runs to pinpoint missed keys and awkward key combinations.`
+              : "Complete Single Player or Multiplayer runs to map your keystroke errors, confusions, and weak letter pairs."}
+          </p>
+        </div>
+
+        <Link
+          href="/?focus=adaptive"
+          data-testid="practice-weak-keys-link"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-neon-green/60 bg-neon-green/15 px-3.5 py-2 font-mono text-xs font-semibold text-neon-green transition-colors hover:bg-neon-green/25"
+        >
+          <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Practice Weak Keys</span>
+        </Link>
+      </div>
+
+      {/* QWERTY Accuracy Heatmap */}
+      <div>
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-text-muted">
+          <span>KEY ACCURACY HEATMAP</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-xs border border-neon-green/60 bg-neon-green/15" />
+              &lt;2.5% err
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-xs border border-neon-yellow/60 bg-neon-yellow/20" />
+              2.5–7.9% err
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-xs border border-danger/70 bg-danger/25" />
+              &ge;8% err
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-1.5 overflow-x-auto pb-1">
+          {QWERTY_ROWS.map((row, rowIndex) => (
+            <div
+              key={rowIndex}
+              className="flex justify-center gap-1.5"
+              style={{ paddingLeft: `${rowIndex * 10}px` }}
+            >
+              {row.map((ch) => {
+                const stat = keyMap.get(ch);
+                const tooltip = stat
+                  ? `${ch.toUpperCase()}: ${stat.errorRatePercent}% err (${stat.misses}/${stat.attempts})${
+                      stat.avgLatencyMs ? ` · ${stat.avgLatencyMs}ms` : ""
+                    }${stat.topConfusion ? ` · often '${stat.topConfusion.actual}'` : ""}`
+                  : `${ch.toUpperCase()}: not enough samples`;
+                return (
+                  <div
+                    key={ch}
+                    title={tooltip}
+                    className={`flex h-11 min-w-[40px] flex-col items-center justify-center rounded-sm border px-1.5 font-mono transition-colors ${keycapStyle(stat)}`}
+                  >
+                    <span className="text-xs leading-none">{ch.toUpperCase()}</span>
+                    <span className="mt-1 text-[9px] leading-none opacity-80">
+                      {stat && stat.attempts >= 3 ? `${stat.errorRatePercent.toFixed(0)}%` : "—"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Trouble Keys + Trouble Combinations */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div
+          data-testid="weak-keys-list"
+          className="rounded-sm border border-border bg-surface-raised p-4"
+        >
+          <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
+            Most Missed Keys &amp; Confusions
+          </h3>
+          {!insights || insights.weakKeys.length === 0 ? (
+            <p className="mt-2.5 text-xs text-text-muted">
+              No recurring missed keys recorded yet. Missed characters and their frequent mistyped
+              substitutions will appear here automatically.
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-2 font-mono text-xs">
+              {insights.weakKeys.slice(0, 6).map((item) => (
+                <li
+                  key={item.key}
+                  className="flex items-center justify-between gap-3 rounded-sm border border-border/70 bg-bg/50 px-3 py-2"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-flex h-7 min-w-[28px] items-center justify-center rounded-sm border border-danger/50 bg-danger/15 px-1.5 font-bold text-danger">
+                      {formatKeyLabel(item.key)}
+                    </span>
+                    <div>
+                      <div className="text-text-primary">
+                        {item.misses} miss{item.misses === 1 ? "" : "es"} / {item.attempts} tries
+                      </div>
+                      {item.topConfusion && (
+                        <div className="text-[11px] text-text-muted">
+                          Often typed &lsquo;{formatKeyLabel(item.topConfusion.actual)}&rsquo; (
+                          {item.topConfusion.count}x)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-semibold text-neon-yellow">
+                      {item.errorRatePercent.toFixed(1)}% err
+                    </div>
+                    {item.avgLatencyMs !== null && (
+                      <div className="text-[11px] text-text-muted">{item.avgLatencyMs}ms avg</div>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div
+          data-testid="weak-bigrams-list"
+          className="rounded-sm border border-border bg-surface-raised p-4"
+        >
+          <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
+            Weakest Key Combinations (Bigrams)
+          </h3>
+          {!insights || insights.weakBigrams.length === 0 ? (
+            <p className="mt-2.5 text-xs text-text-muted">
+              No recurring key-pair bottlenecks detected yet. Combinations like &ldquo;th&rdquo;,
+              &ldquo;qu&rdquo;, or &ldquo;st&rdquo; that trigger misses or slowdowns will rank here.
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-2 font-mono text-xs">
+              {insights.weakBigrams.slice(0, 6).map((item) => (
+                <li
+                  key={item.bigram}
+                  className="flex items-center justify-between gap-3 rounded-sm border border-border/70 bg-bg/50 px-3 py-2"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-flex h-7 min-w-[36px] items-center justify-center rounded-sm border border-neon-cyan/50 bg-neon-cyan/15 px-2 font-bold tracking-wider text-neon-cyan">
+                      {item.bigram}
+                    </span>
+                    <div className="text-text-primary">
+                      {item.misses} miss{item.misses === 1 ? "" : "es"} / {item.attempts} tries
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-semibold text-neon-yellow">
+                      {item.errorRatePercent.toFixed(1)}% err
+                    </div>
+                    {item.avgLatencyMs !== null && (
+                      <div className="text-[11px] text-text-muted">{item.avgLatencyMs}ms avg</div>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { GAME_CONFIG } from "./config";
 
 export const difficultySchema = z.enum(["EASY", "MEDIUM", "HARD"]);
+export const practiceFocusSchema = z.enum(["STANDARD", "ADAPTIVE"]);
 export const leaderboardDifficultySchema = z.enum(["ALL", "EASY", "MEDIUM", "HARD"]);
 export const leaderboardModeSchema = z.enum([
   "ALL",
@@ -150,12 +151,41 @@ export const roomStartPayloadSchema = z.object({
   roomId: uuidSchema,
 });
 
+export const charKeyStatDeltaSchema = z.object({
+  char: z.string().min(1).max(1),
+  attempts: z.number().int().nonnegative().max(1000),
+  misses: z.number().int().nonnegative().max(1000),
+  totalLatencyMs: z.number().nonnegative().max(1_000_000),
+  latencyCount: z.number().int().nonnegative().max(1000),
+});
+
+export const bigramKeyStatDeltaSchema = z.object({
+  bigram: z.string().min(2).max(2),
+  attempts: z.number().int().nonnegative().max(1000),
+  misses: z.number().int().nonnegative().max(1000),
+  totalLatencyMs: z.number().nonnegative().max(1_000_000),
+  latencyCount: z.number().int().nonnegative().max(1000),
+});
+
+export const confusionPairDeltaSchema = z.object({
+  expected: z.string().min(1).max(1),
+  actual: z.string().min(1).max(1),
+  count: z.number().int().nonnegative().max(1000),
+});
+
+export const runKeystrokeTelemetrySchema = z.object({
+  charStats: z.array(charKeyStatDeltaSchema).max(128),
+  bigramStats: z.array(bigramKeyStatDeltaSchema).max(512),
+  confusionPairs: z.array(confusionPairDeltaSchema).max(256),
+});
+
 export const raceInputPayloadSchema = z.object({
   roomId: uuidSchema,
   raceId: uuidSchema,
   eventId: z.string().trim().min(1).max(64),
   clientSequence: z.number().int().nonnegative(),
   input: z.string().max(GAME_CONFIG.maxInputLength),
+  telemetryDelta: runKeystrokeTelemetrySchema.optional(),
 });
 
 export const raceSnapshotRequestSchema = z.object({
@@ -168,6 +198,7 @@ export const raceRematchPayloadSchema = z.object({
 
 export const practiceStartPayloadSchema = z.object({
   difficulty: difficultySchema,
+  practiceFocus: practiceFocusSchema.optional(),
   textOptions: textOptionsSchema.optional(),
   testConfig: testConfigSchema.optional(),
 });
@@ -177,6 +208,7 @@ export const practiceInputPayloadSchema = z.object({
   eventId: z.string().trim().min(1).max(64),
   clientSequence: z.number().int().nonnegative(),
   input: z.string().max(GAME_CONFIG.maxInputLength),
+  telemetryDelta: runKeystrokeTelemetrySchema.optional(),
 });
 
 export const practiceAbandonPayloadSchema = z.object({

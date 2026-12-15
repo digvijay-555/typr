@@ -6,18 +6,24 @@ import {
   buildDifficultyBreakdown,
   calculateRaceMetrics,
   computeKeystrokeDelta,
+  createEmptyTelemetry,
+  deriveTelemetryDeltaFromBuffer,
   evaluateTypingBuffer,
   getDefaultTextOptions,
+  mergeKeystrokeTelemetry,
   normalizeTestConfig,
   type Difficulty,
   type GlobalLeaderboardEntry,
   type GlobalLeaderboardResponse,
   type LeaderboardDifficultyFilter,
   type LeaderboardModeFilter,
+  type PersonalizationInsights,
   type PracticeCompletedPayload,
+  type PracticeFocus,
   type PracticeInputAck,
   type PracticeInputPayload,
   type PracticeStartResponse,
+  type RunKeystrokeTelemetry,
   type SoloAnalyticsDatapoint,
   type SoloProfileAnalytics,
   type SoloRunResult,
@@ -28,6 +34,7 @@ import {
 import { getCollections, type SoloRunDoc } from "../db/mongo";
 import { logger } from "../lib/logger";
 import { serverMetrics } from "../lib/metrics";
+import { TypingProfileService } from "../personalization/profileService";
 import { selectPromptForConfig } from "../prompts/selectPrompt";
 
 const SOLO_SESSION_TTL_SECONDS = 900;
@@ -70,6 +77,8 @@ interface InternalSoloSession {
   userId: string;
   username: string;
   difficulty: Difficulty;
+  practiceFocus: PracticeFocus;
+  adaptiveTargets: string[];
   textOptions: TextOptions;
   testConfig: TestConfig;
   promptId: string;
@@ -87,6 +96,8 @@ interface InternalSoloSession {
   lastClientSequence: number;
   seenEventIds: Map<string, PracticeInputAck>;
   inputTimestamps: number[];
+  telemetryAccumulator: RunKeystrokeTelemetry;
+  recordedTelemetryIndices: Set<number>;
 }
 
 interface SerializedSoloSession {
@@ -94,6 +105,8 @@ interface SerializedSoloSession {
   userId: string;
   username: string;
   difficulty: Difficulty;
+  practiceFocus?: PracticeFocus;
+  adaptiveTargets?: string[];
   textOptions?: TextOptions;
   testConfig?: TestConfig;
   promptId: string;
@@ -107,6 +120,7 @@ interface SerializedSoloSession {
   totalIncorrectKeystrokes: number;
   totalAttemptedKeystrokes: number;
   lastClientSequence: number;
+  telemetryAccumulator?: RunKeystrokeTelemetry;
 }
 
 export interface PracticeEngineOptions {
@@ -114,6 +128,7 @@ export interface PracticeEngineOptions {
   maxInputEventsPerSecond?: number;
   maxPlausibleSoloWpm?: number;
   timedRunDurationMsOverride?: number;
+  typingProfileService?: TypingProfileService;
 }
 
 export class PracticeService {
@@ -121,6 +136,7 @@ export class PracticeService {
   private readonly maxInputEventsPerSecond: number;
   private readonly maxPlausibleSoloWpm: number;
   private readonly timedRunDurationMsOverride?: number;
+  private readonly typingProfileService: TypingProfileService;
   private timedCompletedNotifier?: (userId: string, payload: PracticeCompletedPayload) => void;
 
   private readonly activeSessions = new Map<string, InternalSoloSession>();
@@ -138,6 +154,12 @@ export class PracticeService {
       options.maxInputEventsPerSecond ?? GAME_CONFIG.maxInputEventsPerSecond;
     this.maxPlausibleSoloWpm = options.maxPlausibleSoloWpm ?? GAME_CONFIG.maxPlausibleSoloWpm;
     this.timedRunDurationMsOverride = options.timedRunDurationMsOverride;
+    this.typingProfileService =
+      options.typingProfileService ?? new TypingProfileService(db, redis);
+  }
+
+  public getUserPersonalizationInsights(userId: string): Promise<PersonalizationInsights> {
+    return this.typingProfileService.getUserInsights(userId);
   }
 
   public setTimedCompletedNotifier(
@@ -154,8 +176,8 @@ export class PracticeService {
   };
 
   public async drainBackgroundTasks(): Promise<void> {
-    if (this.pendingCacheTasks.size === 0) return;
-    await Promise.allSettled(Array.from(this.pendingCacheTasks));
+    const tasks = [...Array.from(this.pendingCacheTasks), this.typingProfileService.drainBackgroundTasks()];
+    await Promise.allSettled(tasks);
   }
 
   public shutdown(): void {
@@ -199,6 +221,8 @@ export class PracticeService {
       userId: session.userId,
       username: session.username,
       difficulty: session.difficulty,
+      practiceFocus: session.practiceFocus,
+      adaptiveTargets: session.adaptiveTargets,
       textOptions: session.textOptions,
       testConfig: session.testConfig,
       promptId: session.promptId,
@@ -212,6 +236,7 @@ export class PracticeService {
       totalIncorrectKeystrokes: session.totalIncorrectKeystrokes,
       totalAttemptedKeystrokes: session.totalAttemptedKeystrokes,
       lastClientSequence: session.lastClientSequence,
+      telemetryAccumulator: session.telemetryAccumulator,
     };
     try {
       await this.redis.set(
@@ -236,6 +261,8 @@ export class PracticeService {
       const parsed = JSON.parse(raw) as SerializedSoloSession;
       const hydrated: InternalSoloSession = {
         ...parsed,
+        practiceFocus: parsed.practiceFocus ?? "STANDARD",
+        adaptiveTargets: parsed.adaptiveTargets ?? [],
         textOptions: parsed.textOptions ?? getDefaultTextOptions(parsed.difficulty),
         testConfig: normalizeTestConfig(parsed.testConfig),
         endsAt: parsed.endsAt ?? null,
@@ -243,6 +270,8 @@ export class PracticeService {
         timeLimitTimer: null,
         seenEventIds: new Map(),
         inputTimestamps: [],
+        telemetryAccumulator: parsed.telemetryAccumulator ?? createEmptyTelemetry(),
+        recordedTelemetryIndices: new Set(),
       };
       this.activeSessions.set(userId, hydrated);
       if (hydrated.testConfig.mode === "TIME" && hydrated.endsAt !== null && !hydrated.finished) {
@@ -281,6 +310,7 @@ export class PracticeService {
     difficulty: Difficulty,
     textOptionsInput?: TextOptions,
     testConfigInput?: TestConfig,
+    practiceFocus: PracticeFocus = "STANDARD",
   ): Promise<PracticeStartResponse> {
     const existing = this.activeSessions.get(user.id);
     if (existing?.timeLimitTimer) {
@@ -290,17 +320,38 @@ export class PracticeService {
 
     const textOptions = textOptionsInput ?? getDefaultTextOptions(difficulty);
     const runId = crypto.randomUUID();
-    const selected = await selectPromptForConfig({
-      db: this.db,
-      redis: this.redis,
-      difficulty,
-      textOptions,
-      testConfig: testConfigInput,
-      lastPromptId: this.lastPromptByUser.get(user.id),
-      seed: runId,
-      trackTask: this.trackCacheTask,
-    });
-    this.lastPromptByUser.set(user.id, selected.primaryPromptId);
+    let promptId = "";
+    let promptText = "";
+    let resolvedConfig = normalizeTestConfig(testConfigInput);
+    let adaptiveTargets: string[] = [];
+
+    if (practiceFocus === "ADAPTIVE") {
+      const drill = await this.typingProfileService.popOrGenerateAdaptiveDrill({
+        userId: user.id,
+        textOptions,
+        testConfig: testConfigInput,
+        seed: runId,
+      });
+      promptId = "adaptive-drill";
+      promptText = drill.promptText;
+      resolvedConfig = drill.testConfig;
+      adaptiveTargets = drill.targets;
+    } else {
+      const selected = await selectPromptForConfig({
+        db: this.db,
+        redis: this.redis,
+        difficulty,
+        textOptions,
+        testConfig: testConfigInput,
+        lastPromptId: this.lastPromptByUser.get(user.id),
+        seed: runId,
+        trackTask: this.trackCacheTask,
+      });
+      this.lastPromptByUser.set(user.id, selected.primaryPromptId);
+      promptId = selected.primaryPromptId;
+      promptText = selected.promptText;
+      resolvedConfig = selected.testConfig;
+    }
 
     const issuedAt = Date.now();
     const session: InternalSoloSession = {
@@ -308,10 +359,12 @@ export class PracticeService {
       userId: user.id,
       username: user.username,
       difficulty,
+      practiceFocus,
+      adaptiveTargets,
       textOptions,
-      testConfig: selected.testConfig,
-      promptId: selected.primaryPromptId,
-      promptText: selected.promptText,
+      testConfig: resolvedConfig,
+      promptId,
+      promptText,
       issuedAt,
       startedAt: null,
       endsAt: null,
@@ -325,6 +378,8 @@ export class PracticeService {
       lastClientSequence: -1,
       seenEventIds: new Map(),
       inputTimestamps: [],
+      telemetryAccumulator: createEmptyTelemetry(),
+      recordedTelemetryIndices: new Set(),
     };
 
     this.activeSessions.set(user.id, session);
@@ -336,6 +391,8 @@ export class PracticeService {
         userId: user.id,
         runId: session.runId,
         difficulty,
+        practiceFocus,
+        adaptiveTargets,
         textOptions,
         testConfig: session.testConfig,
       },
@@ -345,10 +402,12 @@ export class PracticeService {
     return {
       runId: session.runId,
       difficulty,
+      practiceFocus,
+      adaptiveTargets,
       textOptions,
       testConfig: session.testConfig,
-      promptText: selected.promptText,
-      promptCharacterCount: selected.promptText.length,
+      promptText,
+      promptCharacterCount: promptText.length,
       issuedAt,
     };
   }
@@ -448,11 +507,24 @@ export class PracticeService {
     }
 
     const evaluation = evaluateTypingBuffer(session.promptText, payload.input);
+    const prevAcceptedText = session.acceptedText;
     const keystrokeDelta = computeKeystrokeDelta(
       session.promptText,
-      session.acceptedText,
+      prevAcceptedText,
       evaluation.acceptedText,
     );
+
+    const telemetryDelta =
+      payload.telemetryDelta ??
+      deriveTelemetryDeltaFromBuffer(
+        session.promptText,
+        prevAcceptedText,
+        evaluation.acceptedText,
+        session.recordedTelemetryIndices,
+      );
+    if (telemetryDelta) {
+      mergeKeystrokeTelemetry(session.telemetryAccumulator, telemetryDelta);
+    }
 
     session.acceptedText = evaluation.acceptedText;
     session.totalCorrectKeystrokes += keystrokeDelta.addedCorrect;
@@ -628,10 +700,17 @@ export class PracticeService {
     const completionTimeMs = elapsedMs;
     const { soloRuns } = getCollections(this.db);
 
-    const previousBest = await soloRuns.findOne(
-      { userId: session.userId, difficulty: session.difficulty },
-      { sort: { netWpm: -1, accuracy: -1, completionTimeMs: 1 } },
-    );
+    const isAdaptive = session.practiceFocus === "ADAPTIVE";
+    const previousBest = isAdaptive
+      ? null
+      : await soloRuns.findOne(
+          {
+            userId: session.userId,
+            difficulty: session.difficulty,
+            practiceFocus: { $ne: "ADAPTIVE" },
+          },
+          { sort: { netWpm: -1, accuracy: -1, completionTimeMs: 1 } },
+        );
 
     const createdAt = new Date(opts.completedAt);
     const doc: SoloRunDoc = {
@@ -640,6 +719,8 @@ export class PracticeService {
       username: session.username,
       promptId: session.promptId,
       difficulty: session.difficulty,
+      practiceFocus: session.practiceFocus,
+      adaptiveTargets: session.adaptiveTargets,
       textOptions: session.textOptions,
       testConfig: session.testConfig,
       netWpm: metrics.netWpm,
@@ -654,19 +735,32 @@ export class PracticeService {
 
     await soloRuns.insertOne(doc);
     await this.clearSession(session.userId);
-    await this.invalidateLeaderboardCache(session.difficulty);
+    await this.typingProfileService
+      .recordRunTelemetry(session.userId, session.telemetryAccumulator)
+      .catch((err) => {
+        logger.warn({ err, userId: session.userId }, "Failed updating typing telemetry profile");
+      });
 
-    const board = await this.getGlobalLeaderboard("ALL", session.userId, "ALL");
+    let globalRank: number | null = null;
+    if (!isAdaptive) {
+      await this.invalidateLeaderboardCache(session.difficulty);
+      const board = await this.getGlobalLeaderboard("ALL", session.userId, "ALL");
+      globalRank = board.yourEntry?.rank ?? null;
+    }
+
     const isNewPersonalBest =
-      !previousBest ||
-      metrics.netWpm > previousBest.netWpm ||
-      (metrics.netWpm === previousBest.netWpm && metrics.accuracy > previousBest.accuracy);
+      !isAdaptive &&
+      (!previousBest ||
+        metrics.netWpm > previousBest.netWpm ||
+        (metrics.netWpm === previousBest.netWpm && metrics.accuracy > previousBest.accuracy));
 
     const result: SoloRunResult = {
       runId: session.runId,
       userId: session.userId,
       displayName: session.username,
       difficulty: session.difficulty,
+      practiceFocus: session.practiceFocus,
+      adaptiveTargets: session.adaptiveTargets,
       textOptions: session.textOptions,
       testConfig: session.testConfig,
       netWpm: metrics.netWpm,
@@ -677,7 +771,7 @@ export class PracticeService {
       attemptedCharacters: metrics.attemptedCharacters,
       completionTimeMs,
       isNewPersonalBest,
-      globalRank: board.yourEntry?.rank ?? null,
+      globalRank,
       createdAt: createdAt.toISOString(),
     };
 
@@ -743,6 +837,7 @@ export class PracticeService {
     if (!rankedEntries) {
       const { soloRuns } = getCollections(this.db);
       const matchStage: Record<string, unknown> = {
+        practiceFocus: { $ne: "ADAPTIVE" },
         ...(filter === "ALL" ? {} : { difficulty: filter }),
         ...buildLeaderboardModeMatch(modeFilter),
       };
@@ -855,6 +950,8 @@ export class PracticeService {
       userId: doc.userId,
       displayName: doc.username,
       difficulty: doc.difficulty,
+      practiceFocus: doc.practiceFocus,
+      adaptiveTargets: doc.adaptiveTargets,
       textOptions: doc.textOptions,
       testConfig: doc.testConfig,
       netWpm: doc.netWpm,

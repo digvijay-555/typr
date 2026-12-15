@@ -60,5 +60,19 @@ export function createPracticeRouter(practiceService: PracticeService) {
     },
   );
 
+  router.get(
+    "/practice/personalization",
+    requireAuth,
+    async (req: Request, res: Response, next: NextFunction) => {
+      if (!req.auth) return;
+      try {
+        const insights = await practiceService.getUserPersonalizationInsights(req.auth.user.id);
+        res.status(200).json({ insights });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   return router;
 }

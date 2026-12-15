@@ -3,6 +3,7 @@ import type {
   Difficulty,
   MemberRole,
   MemberStatus,
+  PracticeFocus,
   ResultStatus,
   RoomStatus,
   RoomVisibility,
@@ -124,6 +125,8 @@ export interface SoloRunDoc {
   username: string;
   promptId: string;
   difficulty: Difficulty;
+  practiceFocus?: PracticeFocus;
+  adaptiveTargets?: string[];
   textOptions?: TextOptions;
   testConfig?: TestConfig;
   netWpm: number;
@@ -136,6 +139,32 @@ export interface SoloRunDoc {
   createdAt: Date;
 }
 
+export interface StoredKeyProfileEntry {
+  key: string;
+  attempts: number;
+  misses: number;
+  emaErrorRate: number;
+  emaLatencyMs: number;
+  latencySamples: number;
+}
+
+export interface StoredConfusionProfileEntry {
+  expected: string;
+  actual: string;
+  count: number;
+}
+
+export interface UserTypingProfileDoc {
+  _id: string;
+  userId: string;
+  totalRunsAnalyzed: number;
+  totalKeystrokesAnalyzed: number;
+  charStats: StoredKeyProfileEntry[];
+  bigramStats: StoredKeyProfileEntry[];
+  confusions: StoredConfusionProfileEntry[];
+  updatedAt: Date;
+}
+
 export interface MongoCollections {
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
@@ -145,6 +174,7 @@ export interface MongoCollections {
   races: Collection<RaceDoc>;
   raceResults: Collection<RaceResultDoc>;
   soloRuns: Collection<SoloRunDoc>;
+  userTypingProfiles: Collection<UserTypingProfileDoc>;
 }
 
 export function getCollections(db: Db): MongoCollections {
@@ -157,6 +187,7 @@ export function getCollections(db: Db): MongoCollections {
     races: db.collection<RaceDoc>("races"),
     raceResults: db.collection<RaceResultDoc>("race_results"),
     soloRuns: db.collection<SoloRunDoc>("solo_runs"),
+    userTypingProfiles: db.collection<UserTypingProfileDoc>("user_typing_profiles"),
   };
 }
 
@@ -225,6 +256,8 @@ export async function ensureMongoIndexes(db: Db): Promise<void> {
     cols.soloRuns.createIndex({ difficulty: 1, netWpm: -1, accuracy: -1, completionTimeMs: 1, createdAt: 1 }),
     cols.soloRuns.createIndex({ netWpm: -1, accuracy: -1, completionTimeMs: 1, createdAt: 1 }),
     cols.soloRuns.createIndex({ userId: 1, createdAt: -1 }),
+
+    cols.userTypingProfiles.createIndex({ userId: 1 }, { unique: true }),
   ]);
 
   logger.info("MongoDB indexes ensured");

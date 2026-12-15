@@ -4,8 +4,12 @@ import {
   GAME_CONFIG,
   calculateRaceMetrics,
   computeKeystrokeDelta,
+  createEmptyTelemetry,
+  deriveTelemetryDeltaFromBuffer,
   evaluateTypingBuffer,
   getDefaultTextOptions,
+  hasTelemetryData,
+  mergeKeystrokeTelemetry,
   normalizeTestConfig,
   rankRacePlayers,
   type Difficulty,
@@ -14,12 +18,14 @@ import {
   type RaceInputPayload,
   type RacePlayerState,
   type RoomSnapshot,
+  type RunKeystrokeTelemetry,
   type TestConfig,
   type TextOptions,
 } from "@neontype/shared";
 import { getCollections } from "../db/mongo";
 import { logger } from "../lib/logger";
 import { serverMetrics } from "../lib/metrics";
+import type { TypingProfileService } from "../personalization/profileService";
 import { selectPromptForConfig } from "../prompts/selectPrompt";
 import type { TypedSocketServer } from "../realtime/gateway";
 import { roomChannel } from "../realtime/gateway";
@@ -35,6 +41,7 @@ export interface RaceEngineOptions {
   progressBroadcastIntervalMs?: number;
   maxCharsPerInputEvent?: number;
   maxInputEventsPerSecond?: number;
+  typingProfileService?: TypingProfileService;
 }
 
 interface InternalRacePlayer {
@@ -61,6 +68,8 @@ interface InternalRacePlayer {
   seenEventIds: Map<string, RaceInputAck>;
   inputTimestamps: number[];
   graceTimer: NodeJS.Timeout | null;
+  telemetryAccumulator: RunKeystrokeTelemetry;
+  recordedTelemetryIndices: Set<number>;
 }
 
 interface RoomRaceSession {
@@ -136,6 +145,7 @@ export class RaceEngine {
   private readonly progressBroadcastIntervalMs: number;
   private readonly maxCharsPerInputEvent: number;
   private readonly maxInputEventsPerSecond: number;
+  private readonly typingProfileService?: TypingProfileService;
 
   private readonly activeRaces = new Map<string, RoomRaceSession>();
   private readonly lastPromptIdByRoom = new Map<string, string>();
@@ -160,6 +170,7 @@ export class RaceEngine {
       options.maxCharsPerInputEvent ?? GAME_CONFIG.maxCharsPerInputEvent;
     this.maxInputEventsPerSecond =
       options.maxInputEventsPerSecond ?? GAME_CONFIG.maxInputEventsPerSecond;
+    this.typingProfileService = options.typingProfileService;
   }
 
   private toPublicPlayerState(p: InternalRacePlayer): RacePlayerState {
@@ -370,6 +381,8 @@ export class RaceEngine {
         seenEventIds: new Map(),
         inputTimestamps: [],
         graceTimer: null,
+        telemetryAccumulator: createEmptyTelemetry(),
+        recordedTelemetryIndices: new Set(),
       });
     }
 
@@ -682,11 +695,24 @@ export class RaceEngine {
     }
 
     const evaluation = evaluateTypingBuffer(session.promptText, payload.input);
+    const prevAcceptedText = player.acceptedText;
     const keystrokeDelta = computeKeystrokeDelta(
       session.promptText,
-      player.acceptedText,
+      prevAcceptedText,
       evaluation.acceptedText,
     );
+
+    const telemetryDelta =
+      payload.telemetryDelta ??
+      deriveTelemetryDeltaFromBuffer(
+        session.promptText,
+        prevAcceptedText,
+        evaluation.acceptedText,
+        player.recordedTelemetryIndices,
+      );
+    if (telemetryDelta) {
+      mergeKeystrokeTelemetry(player.telemetryAccumulator, telemetryDelta);
+    }
 
     player.acceptedText = evaluation.acceptedText;
     player.correctPrefixLength = evaluation.correctPrefixLength;
@@ -1050,6 +1076,21 @@ export class RaceEngine {
     if (this.redisStore) {
       await this.redisStore.clearLiveRace(roomId);
       await this.redisStore.cacheCompletedRace(completedPayload);
+    }
+
+    if (this.typingProfileService) {
+      for (const p of session.players.values()) {
+        if (hasTelemetryData(p.telemetryAccumulator)) {
+          this.trackCacheTask(
+            this.typingProfileService
+              .recordRunTelemetry(p.userId, p.telemetryAccumulator)
+              .then(() => undefined)
+              .catch((err) => {
+                logger.warn({ err, userId: p.userId }, "Failed updating race telemetry profile");
+              }),
+          );
+        }
+      }
     }
 
     this.lastCompletedByRoom.set(roomId, completedPayload);

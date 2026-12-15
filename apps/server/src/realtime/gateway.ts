@@ -680,6 +680,7 @@ export class RealtimeGateway {
             parsed.data.difficulty,
             parsed.data.textOptions,
             parsed.data.testConfig,
+            parsed.data.practiceFocus,
           );
           ack?.({ ok: true, session });
         } catch (err) {
